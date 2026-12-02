@@ -1,0 +1,263 @@
+{
+  "id": "dataset-clean",
+  "name": "Clean a Dataset",
+  "description": "Profile, clean, and validate a messy CSV/TSV/JSON dataset into an analysis-ready table. Profiles the raw data FIRST (row/column counts, types, null rates, duplicates, outliers, encoding) so cleaning decisions are evidence-based, then applies deterministic transforms (dedup, type coercion, null handling, whitespace/case normalization, value standardization), then validates the cleaned output against the same profile so nothing was silently dropped or corrupted. Use this for data wrangling, tidying, deduplication, normalizing dirty spreadsheets, and prepping raw exports for charts or modeling.\n\nA gallery craftbook generated from an archetype spec. It runs\n`phase → (per-phase gate) → … → evaluate → (loop) → finish`. Each build\nphase that produces a checkable artifact is followed by a **runtime\ngate-checkpoint** — the runtime verifies the artifact and routes with no\nmodel turn, looping back to redo the phase on a miss. The final `evaluate`\nstep holds a static deliverable gate plus a reviewer QA pass. What it adds\nover the generic `build-loop`: a specialist role per phase, a\ndomain-correct ordering, and a concrete per-phase quality bar.\n\nDeliverables marked \"artifact\" land in the project's artifacts drawer (`write_artifact` / `read_artifact`), not the shipped workspace — review output is not product source.\n\nPhases:\n\n1. Profile the raw data (data-analyst) — measure the data's shape, types, and defects before touching it → gated on artifact `{{workPath}}/profile.md` (markdown-notes)\n2. Clean the data (developer) — apply the planned deterministic transforms and emit the cleaned file → gated on `data/clean.csv` (data-file)\n\nThe gates never advance with an unmet criterion, and loop back to the\nowning phase to fix named gaps.\n",
+  "entryStepId": "profile",
+  "triggers": [
+    "clean this dataset",
+    "tidy a csv",
+    "deduplicate data",
+    "fix dirty data",
+    "prep data for analysis"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      },
+      "sourceCsv": {
+        "type": "string",
+        "title": "Original CSV",
+        "description": "Optional workspace path to the source CSV for protecting exact field values.",
+        "default": ""
+      },
+      "protectedFields": {
+        "type": "string",
+        "title": "Columns to keep together",
+        "description": "Optional. Enter one exact column name per line, including an identifier and the fields that must remain with it. Use with the original CSV.",
+        "default": ""
+      }
+    }
+  },
+  "steps": [
+    {
+      "id": "profile",
+      "name": "Profile the raw data",
+      "description": "measure the data's shape, types, and defects before touching it",
+      "prompt": "Open the original dataset and the owner’s cleanup or import instructions. If supplied the CSV is {{sourceCsv}}. Record the original columns, what distinguishes one record, the requested changes and which fields must stay exact in {{workPath}}/profile.md. Treat identifiers, postcodes and contact fields as text when required. People can share a name, address or phone number. If duplicates disagree, keep the originals available for review. Never fill a missing value from a guess.\n\nThe deliverable `{{workPath}}/profile.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "data-analyst",
+      "advanceWhen": {
+        "file": "{{workPath}}/profile.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/profile.md",
+            "bytes": 12,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/profile.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "profile",
+        "maxAttempts": 3
+      },
+      "next": "clean",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "clean",
+      "name": "Clean the data",
+      "description": "apply the planned deterministic transforms and emit the cleaned file",
+      "prompt": "Open {{workPath}}/profile.md and the original dataset and import instructions. Save data/clean.csv in the workspace with the requested columns, quoting and casing. Apply only authorized transformations. When asked to remove exact duplicates, keep all records that differ, even if two people have the same name. Preserve meaningful blanks, leading zeros, accents, punctuation and quoted commas. Report the before/after counts and explain each kind of changed or removed row. Leave the original dataset intact.\n\nBefore working, open the artifact input `{{workPath}}/profile.md` with `read_artifact`; do not look for it in the workspace.",
+      "suggestedRole": "developer",
+      "consumes": [
+        {
+          "file": "{{workPath}}/profile.md",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "data/clean.csv",
+        "minBytes": 1,
+        "sniff": "nonempty"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "data/clean.csv",
+            "bytes": 2
+          },
+          {
+            "kind": "sniff",
+            "file": "data/clean.csv",
+            "sniff": "data-table"
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkPreservedCsvFields",
+            "scope": "standard",
+            "inputs": {
+              "sourceFile": "{{sourceCsv}}",
+              "columns": "{{protectedFields}}",
+              "file": "data/clean.csv"
+            }
+          }
+        ],
+        "onReject": "clean",
+        "maxAttempts": 4
+      },
+      "next": "evaluate",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace"
+      }
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Compare data/clean.csv with the original CSV, the owner’s rules and {{workPath}}/profile.md. Check which rows were removed, verify the fields stayed with the right people, and check that the file can be imported with its exact headers. Report specific discrepancies.\n\nBefore working, open the artifact input `{{workPath}}/profile.md` with `read_artifact`; do not look for it in the workspace.\n\nThen write your verdict to the artifact `{{task.dir}}/verdict.md` with `write_artifact`: one line per acceptance criterion, each marked **PASS** or **FAIL**, and for every FAIL the specific gap to fix. Then call `advance_task_step({ ref, stepId: \"evaluate\" })` with no target.\n\nThe runtime routes on what you wrote: every criterion PASS → finish; any FAIL → back to `clean`, where the builder fixes exactly the gaps you named. Mark PASS only for a criterion you actually checked. The build phase's completion gate already blocked a grossly incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "consumes": [
+        {
+          "file": "data/clean.csv"
+        },
+        {
+          "file": "{{workPath}}/profile.md",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{task.dir}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bPASS\\b",
+            "label": "verdict lists passing criteria",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bFAIL\\b",
+            "label": "no criterion marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "clean",
+        "maxAttempts": 3
+      },
+      "next": "finish",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "terminal": true,
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      }
+    }
+  ],
+  "version": "1.2.7",
+  "releasedAt": "2026-12-02T00:00:00Z",
+  "minGezelVersion": "1.26336"
+}

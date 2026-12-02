@@ -1,0 +1,263 @@
+{
+  "id": "folder-to-audio",
+  "name": "Text-to-Speech a Folder",
+  "description": "Turn a folder of text files (articles, chapters, notes, markdown) into a set of spoken audio files using text-to-speech, so a reading list becomes a listening list. Scopes the voice, file mapping, and chunking rules FIRST so long inputs do not get truncated or mispronounced, then synthesizes one audio artifact per source file with a consistent voice, then verifies every file was rendered and is audible. The scope-before-synthesize ordering is the point: deciding chunk size, file naming, and a manifest up front is what keeps a batch TTS run complete and re-runnable instead of half-finished.\n\nA gallery craftbook generated from an archetype spec. It runs\n`phase → (per-phase gate) → … → evaluate → (loop) → finish`. Each build\nphase that produces a checkable artifact is followed by a **runtime\ngate-checkpoint** — the runtime verifies the artifact and routes with no\nmodel turn, looping back to redo the phase on a miss. The final `evaluate`\nstep holds a static deliverable gate plus a reviewer QA pass. What it adds\nover the generic `build-loop`: a specialist role per phase, a\ndomain-correct ordering, and a concrete per-phase quality bar.\n\nDeliverables marked \"artifact\" land in the project's artifacts drawer (`write_artifact` / `read_artifact`), not the shipped workspace — review output is not product source.\n\nPhases:\n\n1. Scope the synthesis run (planner) — voice, file mapping, chunking, output manifest → gated on artifact `{{workPath}}/scope.json` (json)\n2. Synthesize the audio (developer) — render one audio file per source file with the locked voice → gated on `audio/manifest.json` (json)\n\nThe gates never advance with an unmet criterion, and loop back to the\nowning phase to fix named gaps.\n",
+  "entryStepId": "scope",
+  "triggers": [
+    "convert text to audio",
+    "text to speech a folder",
+    "narrate my articles",
+    "make audio from text files",
+    "tts batch"
+  ],
+  "toolsets": [
+    {
+      "toolsetId": "builtin.audio",
+      "reason": "Render the selected texts as playable WAV recordings with local speech synthesis."
+    }
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      },
+      "sourceFolder": {
+        "type": "string",
+        "title": "Folder of source texts",
+        "description": "Optional. Narrate all directly contained .txt, .md and .markdown files in this workspace folder. Leave empty for a selection or a nested collection.",
+        "default": ""
+      },
+      "voice": {
+        "type": "string",
+        "title": "Voice",
+        "description": "Optional installed voice ID. The crew uses one voice throughout.",
+        "default": ""
+      }
+    }
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Scope the synthesis run",
+      "description": "voice, file mapping, chunking, output manifest",
+      "prompt": "Open the source folder and the owner’s instructions. For a full selected folder {{sourceFolder}}, list the directly contained text and Markdown files. For an individual or nested selection, list the paths the owner requested. Open each original and identify any pronunciation or formatting choices. In {{workPath}}/scope.json record sources as an array of exact workspace file paths in listening order and voice as one installed voice ID. Use the chosen voice {{voice}} or af_heart by default. Include the intended treatment of headings, links and long chapters.\n\nThe deliverable `{{workPath}}/scope.json` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "planner",
+      "advanceWhen": {
+        "file": "{{workPath}}/scope.json",
+        "minBytes": 1,
+        "sniff": "json-valid",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/scope.json",
+            "bytes": 12,
+            "artifact": true
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "synthesize",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "synthesize",
+      "name": "Synthesize the audio",
+      "description": "render one audio file per source file with the locked voice",
+      "prompt": "Open {{workPath}}/scope.json. For each listed workspace source, read the complete text. Call synthesize_speech with its spoken text and the selected voice. The tool returns the actual WAV path in the drawer, the voice and the duration. Record those values. Save progress in the workspace at audio/manifest.json as {\"tracks\":[{\"source\":\"exact input path\",\"audio\":\"actual drawer WAV path\",\"voice\":\"used voice ID\",\"durationSeconds\":4.8}]} in listening order. Each source gets one complete track. For text beyond the tool’s 10,000-character limit, use the project’s installed audio pipeline if available to synthesize all sections and assemble one WAV. If the full file cannot be rendered, identify the affected source and request a split or an appropriate pipeline before marking it complete. Keep earlier successful recordings when retrying a failed source. Never pass off an excerpt or a placeholder file as a recording.\n\nBefore working, open the artifact input `{{workPath}}/scope.json` with `read_artifact`; do not look for it in the workspace.",
+      "suggestedRole": "developer",
+      "consumes": [
+        {
+          "file": "{{workPath}}/scope.json",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "audio/manifest.json",
+        "minBytes": 1,
+        "sniff": "json-valid"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "audio/manifest.json",
+            "bytes": 12
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkJsonValid",
+            "scope": "standard",
+            "inputs": {
+              "file": "audio/manifest.json"
+            }
+          },
+          {
+            "name": "checkNarrationManifest",
+            "scope": "standard",
+            "inputs": {
+              "scopeFile": "{{workPath}}/scope.json",
+              "file": "audio/manifest.json",
+              "sourceFolder": "{{sourceFolder}}",
+              "voice": "{{voice}}"
+            }
+          }
+        ],
+        "onReject": "synthesize",
+        "maxAttempts": 4
+      },
+      "next": "evaluate",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace"
+      }
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Open {{workPath}}/scope.json, audio/manifest.json and the original source list. Use list_artifacts to verify each drawer WAV exists. Check one complete track per requested text, listening order, voice, duration and boundaries. Spot-check first and last words with transcribe_audio on the generated drawer path when local recognition is available. Mark a missing, silent, cut-off or mislabelled recording for another pass. Hand the owner the manifest and the playable file paths.\n\nBefore working, open the artifact input `{{workPath}}/scope.json` with `read_artifact`; do not look for it in the workspace.\n\nThen write your verdict to the artifact `{{task.dir}}/verdict.md` with `write_artifact`: one line per acceptance criterion, each marked **PASS** or **FAIL**, and for every FAIL the specific gap to fix. Then call `advance_task_step({ ref, stepId: \"evaluate\" })` with no target.\n\nThe runtime routes on what you wrote: every criterion PASS → finish; any FAIL → back to `synthesize`, where the builder fixes exactly the gaps you named. Mark PASS only for a criterion you actually checked. The build phase's completion gate already blocked a grossly incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "consumes": [
+        {
+          "file": "audio/manifest.json"
+        },
+        {
+          "file": "{{workPath}}/scope.json",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{task.dir}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bPASS\\b",
+            "label": "verdict lists passing criteria",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bFAIL\\b",
+            "label": "no criterion marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "synthesize",
+        "maxAttempts": 3
+      },
+      "next": "finish",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "terminal": true,
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      }
+    }
+  ],
+  "version": "1.0.6",
+  "releasedAt": "2026-12-02T00:00:00Z",
+  "minGezelVersion": "1.26336"
+}

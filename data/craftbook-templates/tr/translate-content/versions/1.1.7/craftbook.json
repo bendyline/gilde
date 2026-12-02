@@ -1,0 +1,143 @@
+{
+  "id": "translate-content",
+  "name": "Translate Content",
+  "description": "Translate the project's new and changed content into the designated language as sidecar files under translations/<language>/, mirroring the source structure and never modifying originals.",
+  "entryStepId": "translate",
+  "triggers": [
+    "translate the content",
+    "translate everything",
+    "update the translations"
+  ],
+  "command": "translate-content",
+  "runModes": {
+    "scheduled": "supported",
+    "nightShift": "recommended"
+  },
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "language": {
+        "type": "string",
+        "description": "Target language — a language name or BCP-47 tag (e.g. Nederlands, de, pt-BR).",
+        "projectProperty": "content.language",
+        "title": "Target language"
+      },
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer for this run's intermediate files. Defaults to this task's own folder so concurrent runs never overwrite each other; override with a stable name only when runs should deliberately share working files.",
+        "default": "{{task.dir}}"
+      }
+    },
+    "required": [
+      "language"
+    ]
+  },
+  "steps": [
+    {
+      "id": "translate",
+      "name": "Translate changed content",
+      "prompt": "Review the project’s documents and propose the updates needed in {{language}}. List the source documents and their matching sidecars at translations/{{language}}/<same relative path>. Leave product names, links, and fenced code intact. For each selected document read the original and any existing translation. A stylistic difference alone leaves an approved translation current. Preserve named places, numbers, links, markup, and code.\n\nUse `write_artifact` to save one JSON object at {{workPath}}/translation-changes.json. Its files array has one item per selected source. Give each item its workspace-relative source path and action. Copy a short exact source passage into sourceQuote. For keep, include existingQuote copied from the current translation. For create, include text with the full new translated document. For update, include before copied verbatim from one unique passage in the existing translation, and after containing the corrected passage. If several passages need changes, take a span covering them and preserve the text between them. For a source you cannot translate, use skip with a reason. If the owner selected just part of the project, an optional scope array can list those source files or folders. Otherwise include all content documents; an empty project has an empty files array.\n\nOnly save the reviewed batch in the drawer. The publication hook checks the source passages, updates the selected translations and produces the run note. For a rejected batch reopen the named file, correct the relevant entry, and save it again.",
+      "suggestedRole": "Translator",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/translation-changes.json",
+        "artifact": true,
+        "minBytes": 10,
+        "sniff": "json-valid",
+        "requireChange": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/translation-changes.json",
+            "artifact": true,
+            "bytes": 10
+          }
+        ],
+        "scripts": [
+          {
+            "scope": "standard",
+            "name": "checkTranslationChanges",
+            "inputs": {
+              "file": "{{workPath}}/translation-changes.json",
+              "language": "{{language}}"
+            }
+          }
+        ],
+        "onReject": "translate",
+        "maxAttempts": 4
+      },
+      "next": "done",
+      "onExit": {
+        "scope": "standard",
+        "name": "publishTranslationChanges",
+        "inputs": {
+          "file": "{{workPath}}/translation-changes.json",
+          "language": "{{language}}",
+          "report": "{{workPath}}/run-note.md"
+        }
+      }
+    },
+    {
+      "id": "done",
+      "name": "Done",
+      "prompt": "Use `read_artifact` to open {{workPath}}/run-note.md from the drawer. Tell the owner which files were created or updated, which approved translations stayed unchanged, and anything that could not be translated. Record the outcome in the task notes and finish.",
+      "suggestedRole": "Translator",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "terminal": true
+    }
+  ],
+  "version": "1.1.7",
+  "releasedAt": "2026-12-02T00:00:00Z",
+  "minGezelVersion": "1.26336"
+}

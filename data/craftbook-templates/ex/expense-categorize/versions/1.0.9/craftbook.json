@@ -1,0 +1,330 @@
+{
+  "id": "expense-categorize",
+  "name": "Categorize Transactions",
+  "description": "Classify a list of bank/card transactions into a fixed chart-of-accounts category set, with confidence and a review queue for the uncertain ones, producing a clean categorized ledger ready for bookkeeping or tax. Locks the category taxonomy and the matching rules (merchant patterns, amount/sign heuristics) FIRST, then categorizes every transaction deterministically-first then by inference, then reviews that the taxonomy is closed, low-confidence rows are queued not force-fit, and totals reconcile to the input. Rules-before-categorize is the wisdom: a defined taxonomy plus rule precedence makes results auditable and repeatable, not a one-off guess.\n\nA gallery craftbook generated from an archetype spec. It runs\n`phase → (per-phase gate) → … → evaluate → (loop) → finish`. Each build\nphase that produces a checkable artifact is followed by a **runtime\ngate-checkpoint** — the runtime verifies the artifact and routes with no\nmodel turn, looping back to redo the phase on a miss. The final `evaluate`\nstep holds a static deliverable gate plus a reviewer QA pass. What it adds\nover the generic `build-loop`: a specialist role per phase, a\ndomain-correct ordering, and a concrete per-phase quality bar.\n\nDeliverables marked \"artifact\" land in the project's artifacts drawer (`write_artifact` / `read_artifact`), not the shipped workspace — review output is not product source.\n\nPhases:\n\n1. Scope the rules (planner) — category taxonomy + matching rules + precedence → gated on artifact `{{workPath}}/rules-scope.md` (markdown-notes)\n2. Categorize transactions (developer) — apply rules, assign category + confidence, queue doubts → gated on `ledger.json` (json)\n3. Review the ledger (reviewer) — closed taxonomy, reconciliation, review queue → gated on artifact `{{workPath}}/review.md` (markdown-notes)\n\nThe gates never advance with an unmet criterion, and loop back to the\nowning phase to fix named gaps.\n",
+  "entryStepId": "rules-scope",
+  "triggers": [
+    "categorize my transactions",
+    "sort expenses by category",
+    "clean up bank transactions",
+    "bookkeeping categorization",
+    "tag spending"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "steps": [
+    {
+      "id": "rules-scope",
+      "name": "Scope the rules",
+      "description": "category taxonomy + matching rules + precedence",
+      "prompt": "Open the statement and every accompanying import guide, household note or category map the user supplied. List the input filenames and what each contributes. Copy the required output shape, field names, units, sign convention, category labels and merchant rules into the scope. Where a household supplied no rules, propose categories from its actual transactions. An unfamiliar merchant code alone cannot establish a purchase category. List unresolved merchants for review. Record the transaction count and signed net from the statement as reconciliation targets. Write {{workPath}}/rules-scope.md and put the source paths, import contract and reconciliation targets in the task notes for the next gezel. Write two standalone labels in the scope: \"Source statement: <relative file>\" and \"Import instructions: <relative file>\". Use inline for pasted information or none for an absent guide. Transcribe field names verbatim from the statement headers and guide. A word describing the sign or the unit is not part of a field name unless it is in that header.\n\nThe deliverable `{{workPath}}/rules-scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "planner",
+      "advanceWhen": {
+        "file": "{{workPath}}/rules-scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/rules-scope.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/rules-scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/rules-scope.md",
+            "pattern": "^[ \\t#>*-]*Source statement[* \\t]*:[* `\\t]*\\S",
+            "flags": "im",
+            "label": "Source statement file or inline",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/rules-scope.md",
+            "pattern": "^[ \\t#>*-]*Import instructions[* \\t]*:[* `\\t]*\\S",
+            "flags": "im",
+            "label": "Import instructions file or inline",
+            "artifact": true
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkExpenseLedger",
+            "scope": "standard",
+            "inputs": {
+              "scopeFile": "{{workPath}}/rules-scope.md"
+            }
+          }
+        ],
+        "onReject": "rules-scope",
+        "maxAttempts": 3
+      },
+      "next": "categorize",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "categorize",
+      "name": "Categorize transactions",
+      "description": "apply rules, assign category + confidence, queue doubts",
+      "prompt": "Read the original statement and its accompanying household rules yourself, including the import guide if supplied. Write ledger.json in the requested import shape. Preserve source IDs, merchant text and signed amounts at the original precision. Return refunds to the category of their matched purchase when the household uses that convention. Apply explicit merchant rules first. For an unidentified charge, use the household fallback and set the review flag. Document uncertainty without assigning the merchant a business type. Include the signed net and other fields promised to the importing app. Count the ledger entries and sum the signed amounts before saving. If an earlier review requested a correction, use it. For JSON imports preserve the literal key spelling and nesting in the guide and statement. An amount can be signed without changing the source column name. Put a total at the level requested by the importer. Correct the file when the import check reports a mismatch.",
+      "suggestedRole": "developer",
+      "advanceWhen": {
+        "file": "ledger.json",
+        "minBytes": 1,
+        "sniff": "json-valid"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "ledger.json",
+            "bytes": 2
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkJsonValid",
+            "scope": "standard",
+            "inputs": {
+              "file": "ledger.json"
+            }
+          },
+          {
+            "name": "checkExpenseLedger",
+            "scope": "standard",
+            "inputs": {
+              "file": "ledger.json",
+              "scopeFile": "{{workPath}}/rules-scope.md"
+            }
+          }
+        ],
+        "onReject": "categorize",
+        "maxAttempts": 3
+      },
+      "next": "review",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace"
+      }
+    },
+    {
+      "id": "review",
+      "name": "Review the ledger",
+      "description": "closed taxonomy, reconciliation, review queue",
+      "prompt": "Reopen the source statement, the household rules and ledger.json. Verify the importer can read the actual top-level structure and field types. Match every source transaction by ID and check the sign, category, and review flag, including refunds and unidentified charges. Compare the reported net to the signed sum. Write {{workPath}}/review.md with any corrections by ID and preserve the evidence in the task notes.\n\nThe deliverable `{{workPath}}/review.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "reviewer",
+      "consumes": [
+        {
+          "file": "ledger.json"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/review.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "ledger.json",
+            "bytes": 2
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkJsonValid",
+            "scope": "standard",
+            "inputs": {
+              "file": "ledger.json"
+            }
+          }
+        ],
+        "onReject": "review",
+        "maxAttempts": 4
+      },
+      "next": "evaluate",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Compare ledger.json to the source statement and the original import guide. Check all input IDs appear once, the requested schema and labels are used, refunds preserve their sign and category, unsupported merchant matches go to review, and the declared total reconciles. Identify each mismatch by field or ID so the categorizing gezel can repair it.\n\nThen write your verdict to the artifact `{{task.dir}}/verdict.md` with `write_artifact`: one line per acceptance criterion, each marked **PASS** or **FAIL**, and for every FAIL the specific gap to fix. Then call `advance_task_step({ ref, stepId: \"evaluate\" })` with no target.\n\nThe runtime routes on what you wrote: every criterion PASS → finish; any FAIL → back to `categorize`, where the builder fixes exactly the gaps you named. Mark PASS only for a criterion you actually checked. The build phase's completion gate already blocked a grossly incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "consumes": [
+        {
+          "file": "ledger.json"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{task.dir}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bPASS\\b",
+            "label": "verdict lists passing criteria",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bFAIL\\b",
+            "label": "no criterion marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "categorize",
+        "maxAttempts": 3
+      },
+      "next": "finish",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "terminal": true,
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      }
+    }
+  ],
+  "version": "1.0.9",
+  "releasedAt": "2026-12-01T00:00:00Z",
+  "minGezelVersion": "1.26336"
+}

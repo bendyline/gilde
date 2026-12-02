@@ -1,0 +1,336 @@
+{
+  "id": "photo-cull",
+  "name": "Photo Cull & Rank",
+  "description": "Rank and cull a set of photos by objective quality — sharpness/focus, exposure, composition, eyes-open/expression for people, and duplicate-of-a-better-shot — to surface the keepers and justify the rejects. Lock the scoring CRITERIA and weights FIRST (what 'good' means for this set: a portrait shoot weights expression, a landscape weights sharpness and horizon) because an unstated rubric makes the cull arbitrary; then score every photo and produce a ranked report with keep/reject and reasons. Covers photo culling, image quality ranking, best-shot selection, photo curation, and burst/best-of selection.\n\nA gallery craftbook generated from an archetype spec. It runs\n`phase → (per-phase gate) → … → evaluate → (loop) → finish`. Each build\nphase that produces a checkable artifact is followed by a **runtime\ngate-checkpoint** — the runtime verifies the artifact and routes with no\nmodel turn, looping back to redo the phase on a miss. The final `evaluate`\nstep holds a static deliverable gate plus a reviewer QA pass. What it adds\nover the generic `build-loop`: a specialist role per phase, a\ndomain-correct ordering, and a concrete per-phase quality bar.\n\nDeliverables marked \"artifact\" land in the project's artifacts drawer (`write_artifact` / `read_artifact`), not the shipped workspace — review output is not product source.\n\nPhases:\n\n1. Scoring criteria (planner) — lock the quality rubric, weights, and keep threshold → gated on artifact `{{workPath}}/criteria.md` (markdown-notes)\n2. Score the photos (developer) — evaluate every photo against the rubric → gated on artifact `{{workPath}}/score.json` (json)\n3. Write the cull report (developer) — produce the ranked keep/reject report → gated on artifact `{{workPath}}/report.md` (markdown-report)\n\nThe gates never advance with an unmet criterion, and loop back to the\nowning phase to fix named gaps.\n",
+  "entryStepId": "criteria",
+  "triggers": [
+    "cull my photos",
+    "rank photos by quality",
+    "pick the best shots",
+    "curate a photo set",
+    "find the keepers"
+  ],
+  "toolsets": [
+    {
+      "toolsetId": "builtin.images",
+      "reason": "Open the actual photographs to compare focus, readability and the subjects shown."
+    }
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "steps": [
+    {
+      "id": "criteria",
+      "name": "Scoring criteria",
+      "description": "lock the quality rubric, weights, and keep threshold",
+      "prompt": "Read the request and locate the original photos in the named folder or attachments. In {{workPath}}/criteria.md list the exact project-relative paths and their surface (workspace or drawer), the keeper target and the owner’s priorities. Set the scoring dimensions, weights and scale for this selection. Decide how to compare duplicates. A request for legible signs, for instance, prioritizes readable lettering. This is a selection only. Leave the originals as supplied. On its own line enter “Read lettering: yes” when the owner needs written information from the images, or “Read lettering: no” otherwise.\n\nThe deliverable `{{workPath}}/criteria.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "planner",
+      "advanceWhen": {
+        "file": "{{workPath}}/criteria.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/criteria.md",
+            "bytes": 10,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/criteria.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "criteria",
+        "maxAttempts": 3
+      },
+      "next": "score",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "score",
+      "name": "Score the photos",
+      "description": "evaluate every photo against the rubric",
+      "prompt": "Open {{workPath}}/criteria.md. When Read lettering is yes, make the first inspection of EACH drawer image with describe_image using mode \"ocr\" and its exact path. Read every returned line, including titles and directions. Describe mode is useful for composition after that. If OCR reports illegible, record that and leave the subject unknown. For other selections use describe mode directly. For workspace originals use read_image_as_base64 with artifact false. Compare similar frames and save {{workPath}}/score.json as one ranked row per original with file, surface, decision (keep, reject or review), reason and rubric scores. For a lettering selection also record visibleText on every row: copy the returned lines separated by newlines or use \"illegible\". Preserve all originals.\n\nBefore working, open the artifact input `{{workPath}}/criteria.md` with `read_artifact`; do not look for it in the workspace.\n\nThe deliverable `{{workPath}}/score.json` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "developer",
+      "consumes": [
+        {
+          "file": "{{workPath}}/criteria.md",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/score.json",
+        "minBytes": 1,
+        "sniff": "json-valid",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/score.json",
+            "bytes": 2,
+            "artifact": true
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkPhotoLettering",
+            "scope": "standard",
+            "inputs": {
+              "criteriaFile": "{{workPath}}/criteria.md",
+              "scoresFile": "{{workPath}}/score.json"
+            }
+          }
+        ],
+        "onReject": "score",
+        "maxAttempts": 3
+      },
+      "next": "report",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "report",
+      "name": "Write the cull report",
+      "description": "produce the ranked keep/reject report",
+      "prompt": "Read {{workPath}}/criteria.md and {{workPath}}/score.json. Save {{workPath}}/report.md for the owner. Lead with the recommended filenames and what each photo shows. For a sign, give the readable message. Explain each rejected duplicate, how it differs from the chosen frame, and any photo still needing review. Respect the requested keeper count or explain why the available images cannot meet it. Do not move, edit or delete any original. When lettering matters, include the title and all readable wording with its filename. For an illegible shot explain the legibility problem. Avoid guessing its subject.\n\nBefore working, open the artifact inputs `{{workPath}}/criteria.md`, `{{workPath}}/score.json` with `read_artifact`; do not look for them in the workspace.\n\nThe deliverable `{{workPath}}/report.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "developer",
+      "consumes": [
+        {
+          "file": "{{workPath}}/criteria.md",
+          "artifact": true
+        },
+        {
+          "file": "{{workPath}}/score.json",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/report.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/report.md",
+            "bytes": 1,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/report.md",
+            "pattern": "(?:^|\\n)#{1,3}\\s+\\S",
+            "flags": "i",
+            "label": "at least one markdown heading",
+            "artifact": true
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkPhotoLettering",
+            "scope": "standard",
+            "inputs": {
+              "criteriaFile": "{{workPath}}/criteria.md",
+              "scoresFile": "{{workPath}}/score.json",
+              "reportFile": "{{workPath}}/report.md"
+            }
+          }
+        ],
+        "onReject": "report",
+        "maxAttempts": 4
+      },
+      "next": "evaluate",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Read {{workPath}}/criteria.md, {{workPath}}/score.json and {{workPath}}/report.md. Inspect the originals again when comparing disputed picks. Use describe_image for a drawer photograph or read_image_as_base64 for a workspace photograph. Ensure every original has one decision, ranked keepers reflect the owner’s priorities and the reasons follow from the photos. Check reported wording against readable signs and keep undetermined details open. Return incorrect choices to the scoring step. For text selections check the title and message for each kept filename against its OCR reading. If a frame was illegible leave its subject unknown.\n\nBefore working, open the artifact inputs `{{workPath}}/report.md`, `{{workPath}}/criteria.md`, `{{workPath}}/score.json` with `read_artifact`; do not look for them in the workspace.\n\nThen write your verdict to the artifact `{{task.dir}}/verdict.md` with `write_artifact`: one line per acceptance criterion, each marked **PASS** or **FAIL**, and for every FAIL the specific gap to fix. Then call `advance_task_step({ ref, stepId: \"evaluate\" })` with no target.\n\nThe runtime routes on what you wrote: every criterion PASS → finish; any FAIL → back to `score`, where the builder fixes exactly the gaps you named. Mark PASS only for a criterion you actually checked. The build phase's completion gate already blocked a grossly incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "consumes": [
+        {
+          "file": "{{workPath}}/report.md",
+          "artifact": true
+        },
+        {
+          "file": "{{workPath}}/criteria.md",
+          "artifact": true
+        },
+        {
+          "file": "{{workPath}}/score.json",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{task.dir}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bPASS\\b",
+            "label": "verdict lists passing criteria",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bFAIL\\b",
+            "label": "no criterion marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "score",
+        "maxAttempts": 3
+      },
+      "next": "finish",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "terminal": true,
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      }
+    }
+  ],
+  "version": "1.0.7",
+  "releasedAt": "2026-12-02T00:00:00Z",
+  "minGezelVersion": "1.26336"
+}

@@ -1,0 +1,362 @@
+{
+  "id": "survey-analysis",
+  "name": "Survey Analysis",
+  "description": "Analyze survey responses into a clear summary of what respondents actually said, across both quantitative (rating/multiple-choice) and open-text questions. Scopes the questions, response types, and segments FIRST, then analyzes — tallying closed questions and theming open-text comments as a data-analyst, then writes a findings summary with the headline results, segment differences, and representative quotes. Use this for analyzing survey results, summarizing a questionnaire, NPS/feedback analysis, theming open-ended responses, or a survey readout.\n\nA gallery craftbook generated from an archetype spec. It runs\n`phase → (per-phase gate) → … → evaluate → (loop) → finish`. Each build\nphase that produces a checkable artifact is followed by a **runtime\ngate-checkpoint** — the runtime verifies the artifact and routes with no\nmodel turn, looping back to redo the phase on a miss. The final `evaluate`\nstep holds a static deliverable gate plus a reviewer QA pass. What it adds\nover the generic `build-loop`: a specialist role per phase, a\ndomain-correct ordering, and a concrete per-phase quality bar.\n\nDeliverables marked \"artifact\" land in the project's artifacts drawer (`write_artifact` / `read_artifact`), not the shipped workspace — review output is not product source.\n\nPhases:\n\n1. Scope the survey (data-analyst) — lock the questions, response types, and segments to cut by → gated on artifact `{{workPath}}/scope.md` (markdown-notes)\n2. Analyze the responses (data-analyst) — tally closed questions and theme open-text comments → gated on `data/results.json` (json)\n3. Write the summary (copywriter) — produce a findings summary with headlines, segments, and quotes → gated on artifact `{{workPath}}/summary.md` (markdown-report)\n\nThe gates never advance with an unmet criterion, and loop back to the\nowning phase to fix named gaps.\n",
+  "entryStepId": "scope",
+  "triggers": [
+    "analyze survey responses",
+    "summarize a questionnaire",
+    "survey results readout",
+    "theme open ended answers",
+    "nps analysis"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      },
+      "responseFile": {
+        "type": "string",
+        "title": "Survey CSV",
+        "description": "Optional workspace CSV with one respondent per nonempty row. Pair it with the question column for a verified count.",
+        "default": ""
+      },
+      "choiceColumn": {
+        "type": "string",
+        "title": "Single-choice column",
+        "description": "Exact CSV header of a question with one choice per person. Leave both fields empty for other kinds of survey.",
+        "default": ""
+      },
+      "privateFiles": {
+        "type": "string",
+        "title": "Internal files",
+        "description": "Optional. One path per line to keep out of a public notice, including results with individual comments or identifiers.",
+        "default": ""
+      }
+    }
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Scope the survey",
+      "description": "lock the questions, response types, and segments to cut by",
+      "prompt": "Open the owner’s question, the survey export and any instructions about counting responses or sharing comments. Determine what each row represents, which rows are eligible and which question was skipped. Note any limits on representativeness and quotes. Save the scope in {{workPath}}/scope.md. For a ready-to-count single-choice CSV the selected file is {{responseFile}} and column is {{choiceColumn}}. Only use that option when the file already contains the intended respondents, one per row. If preparing a public notice, record each internal source path on a separate line beginning “Internal file:”. Include the analysis file if it will hold individual comments, and include any internal files named here: {{privateFiles}}.\n\nThe deliverable `{{workPath}}/scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "data-analyst",
+      "onExit": {
+        "name": "tallySurveyChoices",
+        "scope": "standard",
+        "inputs": {
+          "responseFile": "{{responseFile}}",
+          "choiceColumn": "{{choiceColumn}}",
+          "tallyFile": "{{workPath}}/choice-counts.json"
+        }
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/scope.md",
+            "bytes": 12,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "analyze",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "analyze",
+      "name": "Analyze the responses",
+      "description": "tally closed questions and theme open-text comments",
+      "prompt": "Read {{workPath}}/scope.md and the original survey export. If a single-choice CSV and column were selected, open {{workPath}}/choice-counts.json with `read_artifact`. Use data/results.json for the requested analysis or additional questions. Gezel adds respondents, answered, unanswered and choices to the saved result from the verified tally. A counts-only request can use an empty JSON object for the remaining analysis. Analyze all other requested questions using the appropriate method. Count comments from the actual text, and only reproduce quotes if the owner permits it. Separate observed answers from interpretation; skip breakdowns the data cannot support. Keep internal commentary out of public-facing materials. Only store identifiable or quoted comments when the organizer actually needs them to answer the question.",
+      "suggestedRole": "data-analyst",
+      "onExit": {
+        "name": "publishSurveyChoiceCounts",
+        "scope": "standard",
+        "inputs": {
+          "responseFile": "{{responseFile}}",
+          "choiceColumn": "{{choiceColumn}}",
+          "tallyFile": "{{workPath}}/choice-counts.json",
+          "file": "data/results.json"
+        }
+      },
+      "consumes": [
+        {
+          "file": "{{workPath}}/scope.md",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "data/results.json",
+        "minBytes": 1,
+        "sniff": "json-valid"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "data/results.json",
+            "bytes": 2
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkJsonValid",
+            "scope": "standard",
+            "inputs": {
+              "file": "data/results.json"
+            }
+          }
+        ],
+        "onReject": "analyze",
+        "maxAttempts": 3
+      },
+      "next": "write",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace"
+      }
+    },
+    {
+      "id": "write",
+      "name": "Write the summary",
+      "description": "produce a findings summary with headlines, segments, and quotes",
+      "prompt": "Read data/results.json, {{workPath}}/scope.md and the survey source. In {{workPath}}/summary.md give the owner the short answer to their question. Attach counts or percentages to the right choices, explain the denominator and any skipped answers, then give a practical next step. Keep personal details and restricted comments out of a public summary. Distinguish these respondents from the wider community. Give a postable notice. A source note can say how many local people responded. Keep links and references to individual ballots and internal analyses off the notice. Frame the recommendation as a proposal. Describe only next steps the organizer has actually authorized.\n\nBefore working, open the artifact input `{{workPath}}/scope.md` with `read_artifact`; do not look for it in the workspace.\n\nThe deliverable `{{workPath}}/summary.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "copywriter",
+      "consumes": [
+        {
+          "file": "{{workPath}}/scope.md",
+          "artifact": true
+        },
+        {
+          "file": "data/results.json"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/summary.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/summary.md",
+            "bytes": 12,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/summary.md",
+            "pattern": "(?:^|\\n)#{1,3}\\s+\\S",
+            "flags": "i",
+            "label": "at least one markdown heading",
+            "artifact": true
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkPublicSurveySources",
+            "scope": "standard",
+            "inputs": {
+              "file": "{{workPath}}/summary.md",
+              "scopeFile": "{{workPath}}/scope.md",
+              "privateFiles": "{{privateFiles}}"
+            }
+          }
+        ],
+        "onReject": "write",
+        "maxAttempts": 4
+      },
+      "next": "evaluate",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Open the finished summary in {{workPath}}/summary.md, data/results.json, {{workPath}}/scope.md and the source responses. Reconcile the category totals with the number who answered. Check the recommendation against the lead or tie, and verify that all quotes and personal information respect the sharing instructions. Inspect footnotes and links on the public notice for references to the original ballots or internal analysis. Keep proposed actions distinct from confirmed announcements.\n\nBefore working, open the artifact inputs `{{workPath}}/summary.md`, `{{workPath}}/scope.md` with `read_artifact`; do not look for them in the workspace.\n\nThen write your verdict to the artifact `{{task.dir}}/verdict.md` with `write_artifact`: one line per acceptance criterion, each marked **PASS** or **FAIL**, and for every FAIL the specific gap to fix. Then call `advance_task_step({ ref, stepId: \"evaluate\" })` with no target.\n\nThe runtime routes on what you wrote: every criterion PASS → finish; any FAIL → back to `write`, where the builder fixes exactly the gaps you named. Mark PASS only for a criterion you actually checked. The build phase's completion gate already blocked a grossly incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "consumes": [
+        {
+          "file": "{{workPath}}/summary.md",
+          "artifact": true
+        },
+        {
+          "file": "{{workPath}}/scope.md",
+          "artifact": true
+        },
+        {
+          "file": "data/results.json"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{task.dir}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bPASS\\b",
+            "label": "verdict lists passing criteria",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bFAIL\\b",
+            "label": "no criterion marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "write",
+        "maxAttempts": 3
+      },
+      "next": "finish",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "terminal": true,
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      }
+    }
+  ],
+  "version": "1.0.7",
+  "releasedAt": "2026-12-02T00:00:00Z",
+  "minGezelVersion": "1.26336"
+}

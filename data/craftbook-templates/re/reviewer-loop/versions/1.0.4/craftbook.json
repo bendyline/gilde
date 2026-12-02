@@ -1,0 +1,178 @@
+{
+  "id": "reviewer-loop",
+  "name": "Reviewer Loop",
+  "description": "A four-step recipe for any \"draft, critique, revise, publish\" pattern.\n\nThe workflow exists for cases where a first draft is not enough: briefs,\nannouncements, reports, specs, and other artifacts that need an explicit\nreview pass before they are considered done.\n\nPhases:\n\n1. Draft (writer) — identify the deliverable path and acceptance criteria,\n   then write the first complete file.\n2. Critique (reviewer) — review the file against the criteria and route\n   either to revision or publish.\n3. Revise (writer) — address the named critique with a real file edit, then\n   loop back to critique.\n4. Publish (writer) — stamp the final summary only after reviewer approval.\n\nThe evaluate step is the gate. It defaults back to revision and must never\nroute to publish while a criterion is unmet. The safe failure mode is another\ntargeted revision, not an early DONE.\n",
+  "entryStepId": "draft",
+  "triggers": [
+    "draft critique revise",
+    "reviewer loop",
+    "critique and revise",
+    "polish this draft"
+  ],
+  "steps": [
+    {
+      "id": "draft",
+      "name": "Draft",
+      "description": "Produce the first cut of the requested artifact and make the review target explicit.",
+      "prompt": "Read the user’s request and supporting files. Identify the requested destination, reader and acceptance criteria. Write a complete draft at that destination: use write_file for a workspace file or write_artifact for an artifacts-drawer file. Preserve any separate sources. Read back the draft, then use write_task_note to give the reviewer the actual path, its location and the acceptance criteria. Hand off with advance_task_step.",
+      "suggestedRole": "writer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "task-note",
+        "additionalOutputMedia": [
+          "workspace",
+          "artifact"
+        ]
+      },
+      "next": "evaluate"
+    },
+    {
+      "id": "evaluate",
+      "name": "Critique",
+      "description": "Review the draft against the criteria and route either to revision or publish.",
+      "prompt": "Read the actual saved draft at the destination in task notes, and compare it directly to the user’s request and source files. Act as the reviewer. Read the deliverable and the acceptance criteria from task notes. Write a concrete critique to task notes with PASS/FAIL for each criterion and no vague style advice.\n\nThen record your verdict — this is the whole point of the loop:\n\n1. If any criterion fails, first write the specific gaps to the task notes with `write_task_note`: which file, which part, and what is missing. The \"Revise\" step reads them when it fixes the work.\n2. When you have graded every criterion, write `{{task.dir}}/verdict.md` with `write_artifact`. One line per criterion and no preamble: the criterion, its one-line reason, then PASS or FAIL as the last word on the line. Writing verdict.md completes this step.\n\nThe runtime routes on the verdict: every line PASS moves the task to \"Publish\"; any FAIL sends it back to \"Revise\" to fix those gaps, and a review that keeps failing pauses the task for the user. Mark a criterion PASS only when it is met.",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{task.dir}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bPASS\\b(?!\\s*/)",
+            "label": "the verdict marks its criteria PASS",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bFAIL\\b(?!\\s*/)",
+            "label": "no criterion is marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "revise",
+        "maxAttempts": 3
+      },
+      "next": "publish"
+    },
+    {
+      "id": "revise",
+      "name": "Revise",
+      "description": "Address the named critique without redesigning unrelated parts.",
+      "prompt": "Read the reviewer’s failing criteria, the saved draft and relevant source files. Edit the same deliverable at the path named in task notes using write_file for the workspace or write_artifact for the drawer. Preserve the parts that passed, record what changed in task notes, then return the saved revision to evaluate with advance_task_step.",
+      "suggestedRole": "writer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "task-note",
+        "additionalOutputMedia": [
+          "workspace",
+          "artifact"
+        ]
+      },
+      "next": "evaluate"
+    },
+    {
+      "id": "publish",
+      "name": "Publish",
+      "description": "Stamp the final summary after reviewer approval.",
+      "prompt": "The reviewer approved the artifact. Write a one-paragraph DONE summary to task notes naming the final deliverable path and the acceptance criteria that passed. Then report DONE.",
+      "suggestedRole": "writer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "terminal": true
+    }
+  ],
+  "version": "1.0.4",
+  "releasedAt": "2026-12-02T00:00:00Z",
+  "minGezelVersion": "1.26233"
+}
