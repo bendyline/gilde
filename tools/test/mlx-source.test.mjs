@@ -28,6 +28,29 @@ test('selectMlxFiles isolates one multi-quant subtree and strips its remote pref
   );
 });
 
+test('selectMlxFiles keeps a tiktoken vocabulary and only the reviewed Qwen4 code', () => {
+  const selected = selectMlxFiles([
+    { path: 'config.json', sizeBytes: 1 },
+    { path: 'tiktoken.model', sizeBytes: 2 },
+    { path: 'tokenization_qwen4.py', sizeBytes: 3 },
+    { path: 'encoding_qwen4.py', sizeBytes: 4 },
+    { path: 'processing_qwen4.py', sizeBytes: 5 },
+    { path: 'qwen4_detector.py', sizeBytes: 6 },
+    { path: 'modeling_custom.py', sizeBytes: 7 },
+    { path: 'tokenization_qwen4.py.bak', sizeBytes: 8 },
+  ]);
+  assert.deepEqual(
+    selected.map(({ path }) => path),
+    [
+      'config.json',
+      'tiktoken.model',
+      'tokenization_qwen4.py',
+      'encoding_qwen4.py',
+      'processing_qwen4.py',
+    ],
+  );
+});
+
 test('selectMlxFiles rejects unsafe source roots and post-strip collisions', () => {
   for (const subdir of ['../6bit', '/6bit', 'quants/../6bit', 'quants\\6bit', '6bit/']) {
     assert.throws(() => selectMlxFiles(tree, subdir), /contained POSIX-style relative path/);

@@ -6,6 +6,12 @@ const MLX_KEEP = [
   /^vocab\.json$/,
   /^merges\.txt$/,
   /^chat_template\.jinja$/,
+  /^tiktoken\.model$/,
+  // Model code Gezel reviewed and ships its own copy of (its MLX engine's
+  // gezel_vetted/manifest.json). Gezel never runs these files: it loads the
+  // model only when they hash to its reviewed copies, then uses those. Any
+  // other Python in a repo stays out of the catalog.
+  /^(?:tokenization|encoding|processing)_qwen4\.py$/,
 ];
 
 function containsAsciiControlCharacter(value) {

@@ -38,7 +38,8 @@
  *       "visionEncoder": { "huggingfaceRepo": "...", "filename": "...gguf" },
  *       "mtp": { "exactSampling": true }
  *     },
- *     "mlx":      { "huggingfaceRepo": "mlx-community/...", "subdir": "6bit", "quantization": "6bit" }
+ *     "mlx":      { "huggingfaceRepo": "mlx-community/...", "subdir": "6bit", "quantization": "6bit",
+ *                   "builtInMtp": true } // optional: the build's own shards carry its MTP layer
  *   }
  *
  * Any provider block may be omitted. The generator:
@@ -421,6 +422,7 @@ async function buildMlxBlock(cfg, pinCurrent = false) {
     residentBytes,
     disabledReason,
     drafter,
+    builtInMtp,
   } = cfg;
   const sourceLabel = subdir ? `${huggingfaceRepo}/${subdir}` : huggingfaceRepo;
   console.log(`[hf] fetching tree for MLX source ${sourceLabel}…`);
@@ -512,6 +514,7 @@ async function buildMlxBlock(cfg, pinCurrent = false) {
     ...(resolvedOverride ? { chatTemplateOverride: resolvedOverride } : {}),
     ...(disabledReason ? { disabledReason } : {}),
     ...(resolvedDrafter ? { drafter: resolvedDrafter } : {}),
+    ...(builtInMtp === true ? { builtInMtp: true } : {}),
   };
 }
 
