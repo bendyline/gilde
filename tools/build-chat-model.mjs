@@ -39,7 +39,9 @@
  *       "mtp": { "exactSampling": true }
  *     },
  *     "mlx":      { "huggingfaceRepo": "mlx-community/...", "subdir": "6bit", "quantization": "6bit",
- *                   "builtInMtp": true } // optional: the build's own shards carry its MTP layer
+ *                   "builtInMtp": true, // optional: the build's own shards carry its MTP layer
+ *                   "ssdEmbeddings": true } // optional: residentBytes was measured with the
+ *                                           // embedding tables served from SSD
  *   }
  *
  * Any provider block may be omitted. The generator:
@@ -266,14 +268,21 @@ async function buildLlamaCppBlock(cfg, pinCurrent = false, engine = 'llamaCpp') 
     if (draftRepo !== huggingfaceRepo && engine !== 'llamaCpp') {
       throw new Error(`${engine} draftModel must live in the source repo ${huggingfaceRepo}`);
     }
+    // A drafter in the source repo may sit at a later commit than the shards
+    // (Unsloth added Qwen 3.8 Flash Next's MTP head after the build an entry
+    // pins). A release re-pins it with its parent.
     const draftRevision =
       draftRepo === huggingfaceRepo
-        ? revision
+        ? pinCurrent
+          ? revision
+          : (draftModelConfig?.revision ?? revision)
         : pinCurrent
           ? await fetchCommit(draftRepo)
           : draftModelConfig?.revision;
     const draftTree =
-      draftRepo === huggingfaceRepo ? tree : await fetchTree(draftRepo, draftRevision);
+      draftRepo === huggingfaceRepo && draftRevision === revision
+        ? tree
+        : await fetchTree(draftRepo, draftRevision);
     const f = draftTree.find((e) => e.path === draftFilename);
     if (!f) {
       throw new Error(`draft model ${draftFilename} not found in ${draftRepo}`);
@@ -283,7 +292,9 @@ async function buildLlamaCppBlock(cfg, pinCurrent = false, engine = 'llamaCpp') 
     }
     draftModel = {
       ...(draftRepo !== huggingfaceRepo ? { huggingfaceRepo: draftRepo } : {}),
-      ...(draftRepo !== huggingfaceRepo && draftRevision ? { revision: draftRevision } : {}),
+      ...(draftRevision && (draftRepo !== huggingfaceRepo || draftRevision !== revision)
+        ? { revision: draftRevision }
+        : {}),
       filename: draftFilename,
       sha256: f.sha256,
       sizeBytes: f.sizeBytes,
@@ -423,6 +434,7 @@ async function buildMlxBlock(cfg, pinCurrent = false) {
     disabledReason,
     drafter,
     builtInMtp,
+    ssdEmbeddings,
   } = cfg;
   const sourceLabel = subdir ? `${huggingfaceRepo}/${subdir}` : huggingfaceRepo;
   console.log(`[hf] fetching tree for MLX source ${sourceLabel}…`);
@@ -515,6 +527,7 @@ async function buildMlxBlock(cfg, pinCurrent = false) {
     ...(disabledReason ? { disabledReason } : {}),
     ...(resolvedDrafter ? { drafter: resolvedDrafter } : {}),
     ...(builtInMtp === true ? { builtInMtp: true } : {}),
+    ...(ssdEmbeddings === true ? { ssdEmbeddings: true } : {}),
   };
 }
 
