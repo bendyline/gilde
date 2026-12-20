@@ -113,9 +113,33 @@ test('keeps the look-alikes each rule was narrowed around', () => {
     ['Alphabet Soup', 'Better search across your notes, sorted alphabetically; beta features included.'],
     ['Stash Notes', 'Stash snippets and read them back later.', { envHints: ['STASH_API_KEY'] }],
     ['Content Moderator', 'Detect and filter adult images from stash-box style catalogues before display.'],
+    [
+      'Nöbetçi Eczane',
+      "Türkiye'de bugün ve yarın nöbetçi eczaneler. On-duty pharmacies in Turkey by city or location.",
+      { id: 'biz.nobetcieczane-nobetci-eczane' },
+    ],
+    ['Gatekeeper', 'The database harness for AI agents. Stop gambling with your production database.'],
+    [
+      'Thesis Format & Word Template · ThesisFit',
+      "Thesis format and Word template fitting: apply your school's template, build the contents table.",
+    ],
   ]) {
     assert.equal(ruleOf(entry(name, description, options)), null, name);
   }
+});
+
+test('the narrowed rules still refuse what they were written for', () => {
+  assert.equal(
+    ruleOf(entry('Lucky Odds', 'Stop gambling with bad odds: play at our online casino for real money.')),
+    'gambling',
+  );
+  assert.equal(ruleOf(entry('Apuestas Deportivas', 'Cuotas en vivo y sports betting para LaLiga.')), 'gambling');
+  assert.equal(ruleOf(entry('Ruleta Casino', 'Casino en línea con ruleta.')), 'gambling');
+  assert.equal(
+    ruleOf(entry('Invoice Template Example', 'A sample MCP server showing how to fill an invoice template.')),
+    'placeholder',
+  );
+  assert.equal(ruleOf(entry('Hello World', 'A simple MCP server — the sample from our tutorial.')), 'placeholder');
 });
 
 function remote(name, description, ...urls) {

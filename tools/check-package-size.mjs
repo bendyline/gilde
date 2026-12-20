@@ -15,7 +15,10 @@ import { fileURLToPath } from 'node:url';
 import { KINDS, KIND_DIR } from './lib/walk.mjs';
 
 const MAX_TARBALL_BYTES = 60 * 1024 * 1024;
-const MAX_UNPACKED_BYTES = 200 * 1024 * 1024;
+// About 1.5x the 2026-12-20 measurement (208.5 MiB, after the community tier
+// grew to 36.6k toolsets): room for ordinary registry growth, still a stop for
+// a duplicated tier or model blobs.
+const MAX_UNPACKED_BYTES = 320 * 1024 * 1024;
 // authoring/ is ~0.9 MiB (one family). Headroom for a couple more, low enough
 // that a bulk import trips it before it reaches consumers.
 const MAX_AUTHORING_BYTES = 4 * 1024 * 1024;

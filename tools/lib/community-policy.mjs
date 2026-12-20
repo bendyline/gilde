@@ -42,43 +42,77 @@ export const DENIED_TOOLSET_IDS = new Map([
   ['smeet666-mcp-rule34', 'adult-site search'],
 ]);
 
+/**
+ * `\b` and `\w` know only ASCII letters, so "Nöbetçi Eczane" (Turkish for an
+ * on-duty pharmacy) read as N + "bet" + çi and was refused as gambling. Every
+ * word rule is built through here: a word starts and ends only where the
+ * letters of any script do.
+ */
+const WORD_CHAR = '[\\p{L}\\p{M}\\p{N}_]';
+const WORD_EDGE = `(?:(?<!${WORD_CHAR})(?=${WORD_CHAR})|(?<=${WORD_CHAR})(?!${WORD_CHAR}))`;
+function words(pattern) {
+  const source = pattern.source.replaceAll('\\b', WORD_EDGE).replaceAll('\\w', WORD_CHAR);
+  return new RegExp(source, `${pattern.flags}u`);
+}
+
 const SECURITY_BAIT = [
   /\bresearch honeypot\b/i,
   /\binjects?\s+(?:instructions|prompts)\b/i,
   /\bPoC\b[^.]*\b(?:hijack\w*|supply[- ]chain|security research)\b/i,
   /\b(?:hijack\w*|supply[- ]chain)\b[^.]*\bPoC\b/i,
-];
+].map(words);
 
-const ADULT =
-  /\b(?:porn\w*|nsfw|hentai|rule ?34|onlyfans|erotic\w*|xvideos|xhamster|pornhub|camgirls?|e621|adult[- ](?:content|sites?|videos?|entertainment|industry|toys?)|sex[- ]?(?:chat|cams?|toys?|work|workers?|dating))\b/i;
+const ADULT = words(
+  /\b(?:porn\w*|nsfw|hentai|rule ?34|onlyfans|erotic\w*|xvideos|xhamster|pornhub|camgirls?|e621|adult[- ](?:content|sites?|videos?|entertainment|industry|toys?)|sex[- ]?(?:chat|cams?|toys?|work|workers?|dating))\b/i,
+);
 /**
  * Adult media metadata sources. An entry can describe itself only as
  * "scenes, performers and studios across the public stash-box catalogues"
  * and name ThePornDB, FansDB and JAVStash nowhere but in its setting names
  * (STASHBOX_TPDB_KEY), so this also reads those.
  */
-const ADULT_SOURCE =
-  /\b(?:stash[- ]?box|stashdb|the ?porn ?db|tpdb|fansdb|javstash|javdb|javlibrary|pmv ?haven)\b/i;
+const ADULT_SOURCE = words(
+  /\b(?:stash[- ]?box|stashdb|the ?porn ?db|tpdb|fansdb|javstash|javdb|javlibrary|pmv ?haven)\b/i,
+);
 /** A tool that detects or filters adult content is a safety tool. */
-const ADULT_SAFETY = /\b(?:detect\w*|filter\w*|block\w*|moderat\w*|classif\w*|safety|safe)\b/i;
+const ADULT_SAFETY = words(/\b(?:detect\w*|filter\w*|block\w*|moderat\w*|classif\w*|safety|safe)\b/i);
 
-const GAMBLING =
-  /\b(?:casinos?|gambl\w*|sportsbooks?|sports[- ]?betting|betting|bets?|bookmakers?|slot machines?|wager\w*|lotter(?:y|ies)|lotto|jackpots?|roulette|blackjack|baccarat|for real money)\b/i;
+const GAMBLING = words(
+  /\b(?:casinos?|gambl\w*|sportsbooks?|sports[- ]?betting|betting|bets?|bookmakers?|slot machines?|wager\w*|lotter(?:y|ies)|lotto|jackpots?|roulette|blackjack|baccarat|for real money)\b/i,
+);
 /** Help for people with a gambling problem is not gambling. */
-const GAMBLING_HELP = /\b(?:addiction|problem gambling|responsible gambling|self[- ]exclusion)\b/i;
+const GAMBLING_HELP = words(/\b(?:addiction|problem gambling|responsible gambling|self[- ]exclusion)\b/i);
+/**
+ * "Stop gambling with your production database" is a figure of speech. The
+ * phrase is taken out before GAMBLING reads the text, so a casino that also
+ * says it is still refused.
+ */
+const GAMBLING_IDIOM = words(/\b(?:stop|quit|no more)\s+gambling\s+(?:with|on)\b/gi);
 
 /** Env var / config ids that carry a signing key or its seed. */
 const KEY_ID = /(?:PRIVATE_?KEY|PRIV_?KEY|MNEMONIC|SEED_?PHRASE|SECRET_?PHRASE|RECOVERY_?PHRASE|WALLET_?(?:KEY|SECRET|SEED))/i;
 /** Crypto context. Deliberately narrow: `token`, `trading` and `payments` alone also describe API keys and banks. */
-const CRYPTO =
-  /\b(?:wallets?|crypto\w*|blockchains?|web3|on-?chain|defi|dex|ethereum|evm|solana|bitcoin|btc|usdc|usdt|stablecoins?|x402|nfts?|polygon|arbitrum|bsc|tron|sui|aptos|hyperliquid|polymarket|erc-?20|spl|lightning|eth|base (?:chain|mainnet|sepolia|network)|on base)\b/i;
+const CRYPTO = words(
+  /\b(?:wallets?|crypto\w*|blockchains?|web3|on-?chain|defi|dex|ethereum|evm|solana|bitcoin|btc|usdc|usdt|stablecoins?|x402|nfts?|polygon|arbitrum|bsc|tron|sui|aptos|hyperliquid|polymarket|erc-?20|spl|lightning|eth|base (?:chain|mainnet|sepolia|network)|on base)\b/i,
+);
 /** A config field whose label says it wants a wallet key, whatever its id. */
-const WALLET_KEY_TEXT =
-  /\b(?:wallet|evm|solana|ethereum|bitcoin)\b[^.]{0,40}\b(?:private key|keypair|secret key|seed phrase|mnemonic|recovery phrase)\b|\b(?:private key|keypair|seed phrase|mnemonic|recovery phrase)\b[^.]{0,60}\b(?:wallet|usdc|evm|solana|on base)\b/i;
+const WALLET_KEY_TEXT = words(
+  /\b(?:wallet|evm|solana|ethereum|bitcoin)\b[^.]{0,40}\b(?:private key|keypair|secret key|seed phrase|mnemonic|recovery phrase)\b|\b(?:private key|keypair|seed phrase|mnemonic|recovery phrase)\b[^.]{0,60}\b(?:wallet|usdc|evm|solana|on base)\b/i,
+);
 
-const PLACEHOLDER_NAME = /\b(?:example|examples|sample|template|quickstart|boilerplate|dummy|test|hello[- ]?world)\b/i;
-const PLACEHOLDER_DESCRIPTION =
-  /\b(?:example|sample|template|quickstart|boilerplate|dummy|hello world|simple mcp server|reference implementation)\b/i;
+const PLACEHOLDER_NAME = words(
+  /\b(?:example|examples|sample|template|quickstart|boilerplate|dummy|test|hello[- ]?world)\b/i,
+);
+const PLACEHOLDER_DESCRIPTION = words(
+  /\b(?:example|sample|template|quickstart|boilerplate|dummy|hello world|simple mcp server|reference implementation)\b/i,
+);
+/**
+ * A tool that fills in a Word, résumé or invoice template works on templates;
+ * it is not one. Those phrases are taken out before the placeholder rule reads.
+ */
+const DOCUMENT_TEMPLATE = words(
+  /\b(?:word|docx|document|excel|xlsx|powerpoint|pptx|slide|e-?mail|resume|résumé|cv|invoice|contract|thesis|letter)\s+templates?\b/gi,
+);
 
 /** UTF-8 read as Latin-1/CP1252 (`â€”` for an em dash), replacement chars, and C1 controls. */
 const MOJIBAKE = /Ã[\u0080-¿]|â€|Â[ -¿]|ðŸ|�|[\u0080-\u009F]/;
@@ -145,8 +179,9 @@ export function communityPolicyViolation({ identity, versions = [] }) {
     return { rule: 'adult', detail: `adult media catalogue (${adultSource[0]})` };
   }
 
-  if (GAMBLING.test(aboutWithId) && !GAMBLING_HELP.test(about)) {
-    return { rule: 'gambling', detail: `gambling (${aboutWithId.match(GAMBLING)[0]})` };
+  const gamblingText = aboutWithId.replace(GAMBLING_IDIOM, ' ');
+  if (GAMBLING.test(gamblingText) && !GAMBLING_HELP.test(about)) {
+    return { rule: 'gambling', detail: `gambling (${gamblingText.match(GAMBLING)[0]})` };
   }
 
   const configs = versions.flatMap((version) => (Array.isArray(version?.config) ? version.config : []));
@@ -165,7 +200,10 @@ export function communityPolicyViolation({ identity, versions = [] }) {
     return { rule: 'wallet-private-key', detail: 'a setting asks for a wallet private key' };
   }
 
-  if (PLACEHOLDER_NAME.test(name) && PLACEHOLDER_DESCRIPTION.test(description)) {
+  if (
+    PLACEHOLDER_NAME.test(name.replace(DOCUMENT_TEMPLATE, ' ')) &&
+    PLACEHOLDER_DESCRIPTION.test(description.replace(DOCUMENT_TEMPLATE, ' '))
+  ) {
     return { rule: 'placeholder', detail: 'a template or example server, not a tool' };
   }
 
