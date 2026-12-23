@@ -1,0 +1,368 @@
+{
+  "id": "meeting-summary-audio",
+  "name": "Meeting Recording to Minutes & Actions",
+  "description": "Turn a meeting recording into structured minutes plus a clear action-item list — who agreed to do what by when — derived from the audio. Transcribes the recording FIRST (with speaker labels so attribution is possible), then summarizes into decisions, discussion, and assigned action items with owners and due dates. The transcribe-then-summarize ordering is essential: you cannot reliably attribute decisions and owners without first knowing who said what, and minutes without owners are useless.",
+  "entryStepId": "transcribe",
+  "triggers": [
+    "meeting minutes from recording",
+    "summarize this meeting",
+    "action items from a call",
+    "turn a recording into notes",
+    "who agreed to what"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "Structured minutes of the whole meeting recording: what was decided, what was discussed, what is still open, and who agreed to do what by when, with nothing in them that was not said in the recording.",
+    "deliverables": [
+      {
+        "id": "minutes",
+        "path": "minutes.md",
+        "kind": "markdown-doc",
+        "description": "The meeting minutes: title, date if known and attendees at the top, then Decisions, Discussion, Action Items and Open Questions, each under a clear heading"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "minutes-written",
+        "kind": "acceptance",
+        "text": "minutes.md holds the full minutes, organized under Markdown headings (\"#\" to \"###\")",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "minutes.md",
+            "bytes": 250
+          },
+          {
+            "kind": "contains",
+            "file": "minutes.md",
+            "pattern": "(?:^|\\n)#{1,3}\\s+\\S",
+            "flags": "i",
+            "label": "section headings"
+          }
+        ]
+      },
+      {
+        "id": "decisions",
+        "kind": "acceptance",
+        "text": "A \"Decisions\" section gives each decision as a tight bullet with who made or agreed it, or says none were made",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "minutes.md",
+            "pattern": "\\bdecision|\\bdecid|\\bagree|\\bresolved\\b|\\bapprov",
+            "flags": "i",
+            "label": "the decisions made"
+          }
+        ]
+      },
+      {
+        "id": "action-items",
+        "kind": "acceptance",
+        "text": "An \"Action Items\" section lists the agreed tasks as a checklist, or says there are none",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "minutes.md",
+            "pattern": "\\baction(?:s|\\s+(?:items?|points?|list))?\\b|\\bnext steps?\\b|\\bto[- ]?dos?\\b|\\bfollow[- ]?ups?\\b|\\btasks?\\b",
+            "flags": "i",
+            "label": "the action items"
+          }
+        ]
+      },
+      {
+        "id": "open-questions",
+        "kind": "acceptance",
+        "text": "An \"Open Questions\" section lists anything left unresolved, or says \"none\"",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "minutes.md",
+            "pattern": "\\bopen\\s+(?:questions?|items?|issues?|points?|topics?)|\\bunresolved\\b|\\bundecided\\b|\\boutstanding\\b|\\bunanswered\\b|\\bparking lot\\b|\\bquestions?\\b|\\bstill\\s+(?:open|to be)\\b|\\bto be (?:decided|determined|confirmed)\\b",
+            "flags": "i",
+            "label": "the open questions"
+          }
+        ]
+      },
+      {
+        "id": "owner-and-due",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Every action item shows an owner and a due date. One the recording never states is written \"owner: TBD\" or \"due: TBD\", never guessed or dropped",
+        "judge": {
+          "rubric": "Does every action item show both an owner and a due date, with TBD used only where the recording does not state one?"
+        }
+      },
+      {
+        "id": "nothing-invented",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Every decision and commitment was actually made in the recording, and names someone only when the recording shows who spoke or agreed",
+        "judge": {
+          "rubric": "Can every decision, action item, owner and date in the minutes be traced to something said in the recording, with the right person named?"
+        }
+      },
+      {
+        "id": "whole-meeting",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The minutes cover the recording through to its end, with no major topic, decision or late commitment missing",
+        "judge": {
+          "rubric": "Do the minutes cover every major topic, decision and commitment from the start of the recording to its end?"
+        }
+      },
+      {
+        "id": "condensed",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "A \"Discussion\" section sums up the key points by topic, not as a line-by-line retelling of who said what",
+        "judge": {
+          "rubric": "Is the discussion a condensed summary grouped by topic rather than a re-transcription of the meeting?"
+        }
+      },
+      {
+        "id": "metadata",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The minutes open with the meeting title, its date if known, and the attendees; speakers go by real names where the recording reveals them",
+        "judge": {
+          "rubric": "Do the minutes open with the title, the date if known and the attendees, using real names wherever the recording reveals them?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "transcribe",
+      "name": "Transcribe the meeting",
+      "description": "STT with speaker labels + timestamps",
+      "prompt": "Get an attributable transcript BEFORE summarizing. Step 1: record the source (path, duration, and attendee names if known). Step 2: run speech-to-text over the WHOLE recording with diarization, labeling speakers (map to real names where you can infer them from introductions). Step 3: timestamp utterances so decisions/actions can cite a moment. Step 4: lightly clean filler for readability but keep commitments verbatim. Step 5: write the labeled transcript to `{{workPath}}/transcript.md` via write_task_note AND the produces path, and note its final timestamp vs the duration so coverage is checkable. On a loop-back, fix only flagged attribution/coverage gaps.\n\nThe deliverable `{{workPath}}/transcript.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/transcript.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/transcript.md",
+            "bytes": 500,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/transcript.md",
+            "pattern": "(?:^|\\n)#{1,3}\\s+\\S",
+            "flags": "i",
+            "label": "at least one markdown heading",
+            "artifact": true
+          }
+        ],
+        "onReject": "transcribe",
+        "maxAttempts": 3
+      },
+      "next": "summarize"
+    },
+    {
+      "id": "summarize",
+      "name": "Summarize into minutes & actions",
+      "description": "decisions, discussion, action items with owners + dates",
+      "prompt": "Write the minutes from the transcript. Step 1: lead with meeting metadata (title, date if known, attendees). Step 2: write a 'Decisions' section — each decision a tight bullet, with who made/agreed it. Step 3: write a 'Discussion' section summarizing key points by topic (not a re-transcription). Step 4: write an 'Action Items' section as a checklist where EVERY item has an explicit owner and a due date (write 'owner: TBD' / 'due: TBD' only if truly unstated — never silently drop the field). Step 5: add an 'Open Questions' section for anything unresolved. Do not invent commitments not in the transcript; attribute owners only when the transcript supports it. Write it all to `minutes.md` with clear headers. write_task_note the path and the action-item count. On a loop-back, fix only the flagged sections.",
+      "suggestedRole": "copywriter",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "minutes.md",
+        "minBytes": 1,
+        "sniff": "nonempty"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "minutes.md",
+            "bytes": 500
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkContains",
+            "scope": "standard",
+            "inputs": {
+              "file": "minutes.md",
+              "pattern": "(?:^|\\n)#{1,3}\\s+\\S",
+              "flags": "i"
+            }
+          }
+        ],
+        "onReject": "summarize",
+        "maxAttempts": 4
+      },
+      "next": "evaluate"
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Check the minutes against the recording. Step 1: confirm `minutes.md` has Decisions, Discussion, Action Items, and Open Questions sections with metadata up top (PASS/FAIL). Step 2: confirm EVERY action item has an owner and a due-date field (explicit or TBD) — no item missing the fields. Step 3: spot-check 3 decisions/actions against the transcript — each is real and attributed correctly, nothing invented. Step 4: confirm the summary is condensed (not a re-transcription) yet covers the major topics. Step 5: confirm transcript coverage reached the end of the recording. Write PASS/FAIL per criterion.\n\nThen record your verdict — this is the whole point of the loop:\n\n1. If any criterion fails, first write the specific gaps to the task notes with `write_task_note`: which file, which part, and what is missing. The \"Summarize into minutes & actions\" step reads them when it fixes the work.\n2. When you have graded every criterion, write `{{workPath}}/verdict.md` with `write_artifact`. One line per criterion and no preamble: the criterion, its one-line reason, then PASS or FAIL as the last word on the line. Writing verdict.md completes this step.\n\nThe runtime routes on the verdict: every line PASS moves the task to \"Finish\"; any FAIL sends it back to \"Summarize into minutes & actions\" to fix those gaps, and a review that keeps failing pauses the task for the user. Mark a criterion PASS only when it is met. The build phase's completion gate already blocked a grossly-incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "consumes": [
+        {
+          "file": "minutes.md"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bPASS\\b(?!\\s*/)",
+            "label": "the verdict marks its criteria PASS",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bFAIL\\b(?!\\s*/)",
+            "label": "no criterion is marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "summarize",
+        "maxAttempts": 3
+      },
+      "next": "finish"
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "terminal": true
+    }
+  ],
+  "version": "1.0.6",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

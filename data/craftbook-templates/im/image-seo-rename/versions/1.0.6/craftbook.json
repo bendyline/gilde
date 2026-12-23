@@ -1,0 +1,370 @@
+{
+  "id": "image-seo-rename",
+  "name": "Image SEO Rename & Tag",
+  "description": "Rename and tag a folder of images for SEO and findability — descriptive, hyphenated, keyword-rich filenames plus consistent metadata (title, caption, keyword tags) — driven by what each image actually depicts, while preserving a mapping back to the originals so links don't break silently. Scope FIRST the naming convention, keyword strategy, and collision/mapping rules, because bulk-renaming without a plan creates duplicate-name clashes and broken references; then process the folder and emit the rename map. Covers image SEO, filename optimization, descriptive renaming, alt/metadata tagging, and asset findability.",
+  "entryStepId": "scope",
+  "triggers": [
+    "rename images for seo",
+    "make descriptive image filenames",
+    "tag images for search",
+    "seo image filenames",
+    "optimize image names"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "Every image in the folder has a unique, descriptive, search-friendly filename and metadata based on what it actually shows, and a complete old-to-new map lets every link to an original be updated.",
+    "deliverables": [
+      {
+        "id": "rename-map",
+        "path": "rename-map.json",
+        "kind": "json",
+        "description": "The complete old-to-new map: one entry per original image with its old filename, its new filename (extension included), and its \"title\", \"caption\" and \"keywords\""
+      },
+      {
+        "id": "images",
+        "path": "./",
+        "kind": "image-set",
+        "description": "The renamed images, in their folder, or as renamed copies in out/ when the person asked for a non-destructive run"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "map-valid",
+        "kind": "acceptance",
+        "text": "rename-map.json exists, parses as valid JSON, and gives image filenames with their extensions",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "rename-map.json",
+            "bytes": 2
+          },
+          {
+            "kind": "sniff",
+            "file": "rename-map.json",
+            "sniff": "json-valid"
+          },
+          {
+            "kind": "contains",
+            "file": "rename-map.json",
+            "pattern": "\\.(?:jpe?g|jfif|png|gif|webp|avif|svg|bmp|tiff?|hei[cf]|ico|jxl|psd|raw|dng|cr[23]|nef|arw)\\b",
+            "flags": "i",
+            "label": "image filenames with extensions"
+          }
+        ]
+      },
+      {
+        "id": "metadata-fields",
+        "kind": "acceptance",
+        "text": "Each entry in rename-map.json has filled-in \"title\", \"caption\" and \"keywords\" fields",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "rename-map.json",
+            "pattern": "\"[^\"]*title[^\"]*\"\\s*:",
+            "flags": "i",
+            "label": "a \"title\" field"
+          },
+          {
+            "kind": "contains",
+            "file": "rename-map.json",
+            "pattern": "\"[^\"]*caption[^\"]*\"\\s*:",
+            "flags": "i",
+            "label": "a \"caption\" field"
+          },
+          {
+            "kind": "contains",
+            "file": "rename-map.json",
+            "pattern": "\"[^\"]*(?:keyword|tag)[^\"]*\"\\s*:",
+            "flags": "i",
+            "label": "a \"keywords\" field"
+          }
+        ]
+      },
+      {
+        "id": "complete",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Every original image has exactly one map entry, the entry count matches the folder, and each new filename in the map exists on disk",
+        "judge": {
+          "rubric": "Does every original image have exactly one map entry, with each mapped new filename present on disk?"
+        }
+      },
+      {
+        "id": "nothing-lost",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "No image is lost or overwritten. If the person asked for a non-destructive run, the originals stay untouched and the renamed copies go in out/",
+        "judge": {
+          "rubric": "Is every image still present and not overwritten, with the originals untouched if a non-destructive run was requested?"
+        }
+      },
+      {
+        "id": "naming",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "New names are lowercase words joined by hyphens, with no spaces, underscores or special characters, a consistent length limit, and the original file extension kept",
+        "judge": {
+          "rubric": "Does every new filename follow the lowercase, hyphen-separated convention, stay reasonably short, and keep its original extension?"
+        }
+      },
+      {
+        "id": "unique",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "No two new names collide; images that would share a name get a consistent numeric suffix such as -01, -02",
+        "judge": {
+          "rubric": "Is every new filename unique, with similar images told apart by a consistent numeric suffix?"
+        }
+      },
+      {
+        "id": "descriptive",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Each name comes from looking at the image, not from its old filename: main subject keyword first, then one or two descriptive modifiers, as in red-running-shoe-side-01.jpg. No generic names like image-01",
+        "judge": {
+          "rubric": "When you open a sample of images, does each filename accurately describe what is shown, leading with the main subject and avoiding generic names?"
+        }
+      },
+      {
+        "id": "metadata-true",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Titles, captions and keywords describe what that image shows, in a consistent style, with no invented details, boilerplate or keyword stuffing",
+        "judge": {
+          "rubric": "When you open a sample of images, do the title, caption and keywords accurately and specifically describe each one?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Scope the rename",
+      "description": "lock naming convention, keywords, and collision/mapping rules",
+      "prompt": "1) List the folder and inventory current filenames and formats. 2) Lock the naming CONVENTION: lowercase, hyphen-separated, descriptive, keyword-first, no spaces/underscores/special chars, max length, and whether to keep a stable id suffix to guarantee uniqueness (e.g. red-running-shoe-side-01.jpg). 3) Define the keyword strategy (primary subject + 1-2 descriptive modifiers) and the metadata to attach (title, caption, keyword tags). 4) Lock collision handling (append -01/-02) and require a complete OLD→NEW mapping so references can be updated and nothing is lost. 5) Write an acceptance-criteria checklist: 'every new name is lowercase-hyphenated and describes the image', 'names are unique (no collisions)', 'a complete old→new map exists', 'metadata fields are populated from the image content', 'file extensions are preserved'. 6) Record convention + checklist via write_task_note AND to {{workPath}}/scope.md.\n\nThe deliverable `{{workPath}}/scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "planner",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/scope.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "process"
+    },
+    {
+      "id": "process",
+      "name": "Process the folder",
+      "description": "derive names from content, rename, and emit the map",
+      "prompt": "1) Read scope.md. 2) For each image, LOOK at it via the vision capability to derive an accurate descriptive name (primary subject + modifiers) and the metadata (title, caption, keyword tags) — never base the name on a meaningless original name. 3) Apply the naming convention exactly (lowercase, hyphens, keyword-first, extension preserved) and resolve collisions with the agreed suffix scheme. 4) Perform the renames (or stage to an out/ folder if non-destructive is requested) and write a complete OLD→NEW mapping to rename-map.json including the per-image metadata. 5) Validate the JSON parses and that no two new names collide and every original is represented. 6) write_task_note the map path and the count renamed. The gated deliverable is rename-map.json.\n\nIf the task notes hold a review of an earlier pass, fix exactly the gaps it names and keep everything that already passed.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "rename-map.json",
+        "minBytes": 1,
+        "sniff": "json-valid"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "rename-map.json",
+            "bytes": 2
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkJsonValid",
+            "scope": "standard",
+            "inputs": {
+              "file": "rename-map.json"
+            }
+          }
+        ],
+        "onReject": "process",
+        "maxAttempts": 4
+      },
+      "next": "evaluate"
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "1) Open rename-map.json and confirm it parses as valid JSON (PASS/FAIL). 2) Confirm every original file has an entry and the count matches the folder (PASS/FAIL). 3) Check new names against scope.md: lowercase-hyphenated, keyword-first, no collisions, extensions preserved (PASS/FAIL). 4) Spot-check 3-4 entries by opening the images — does the name actually describe the image and are metadata fields populated (PASS/FAIL)? 5) Write PASS/FAIL per criterion. Collisions, generic names, or missing entries → loop back to process.\n\nThen record your verdict — this is the whole point of the loop:\n\n1. If any criterion fails, first write the specific gaps to the task notes with `write_task_note`: which file, which part, and what is missing. The \"Process the folder\" step reads them when it fixes the work.\n2. When you have graded every criterion, write `{{workPath}}/verdict.md` with `write_artifact`. One line per criterion and no preamble: the criterion, its one-line reason, then PASS or FAIL as the last word on the line. Writing verdict.md completes this step.\n\nThe runtime routes on the verdict: every line PASS moves the task to \"Finish\"; any FAIL sends it back to \"Process the folder\" to fix those gaps, and a review that keeps failing pauses the task for the user. Mark a criterion PASS only when it is met. The build phase's completion gate already blocked a grossly-incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "consumes": [
+        {
+          "file": "rename-map.json"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bPASS\\b(?!\\s*/)",
+            "label": "the verdict marks its criteria PASS",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bFAIL\\b(?!\\s*/)",
+            "label": "no criterion is marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "process",
+        "maxAttempts": 3
+      },
+      "next": "finish"
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "terminal": true
+    }
+  ],
+  "version": "1.0.6",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

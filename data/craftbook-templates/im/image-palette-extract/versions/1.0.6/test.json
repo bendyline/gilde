@@ -1,0 +1,140 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Ticket site palette from the festival poster",
+  "objective": "The palette gives the five visible poster colors their current roles and true shares of the artwork, adds a darker red that reaches 4.5:1 on the buttons, and reports the Pantone number as missing.",
+  "tags": [
+    "html-page"
+  ],
+  "prompt": "Can you pull a color palette out of our festival poster, artwork/harbor-morning.svg, so Owen can theme the ticket site from it? Owen's theme notes are in notes/site-theme.md, and Lena's email in notes/lena-email.txt covers what has changed since then. I need a swatch page I can show the committee and the tokens file for the site.",
+  "setup": {
+    "projectName": "Ticket site palette from the festival poster",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "artwork/harbor-morning.svg",
+        "surface": "workspace",
+        "content": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1000 700\" width=\"1000\" height=\"700\">\n  <title>Harbor Morning, festival poster, v3</title>\n  <desc>Flat color artwork. Inks: see the Calloway Print job sheet.</desc>\n  <rect id=\"paper\" x=\"0\" y=\"0\" width=\"1000\" height=\"700\" fill=\"#FFFFFF\"/>\n  <g id=\"art\">\n    <rect id=\"sky\" x=\"100\" y=\"100\" width=\"800\" height=\"500\" fill=\"#F3E3C3\"/>\n    <circle id=\"sun\" cx=\"230\" cy=\"190\" r=\"80\" fill=\"#E9A93A\"/>\n    <polygon id=\"hill\" points=\"100,400 500,250 900,400\" fill=\"#8FA58A\"/>\n    <rect id=\"sea-v1\" display=\"none\" x=\"100\" y=\"380\" width=\"800\" height=\"220\" fill=\"#2B7A8C\"/>\n    <rect id=\"sea\" x=\"100\" y=\"400\" width=\"800\" height=\"200\" fill=\"#1F5A66\"/>\n    <polygon id=\"boat\" points=\"220,480 460,480 420,560 260,560\" fill=\"#D9573B\"/>\n    <rect id=\"pier\" x=\"600\" y=\"440\" width=\"300\" height=\"40\" fill=\"#22303C\"/>\n  </g>\n  <g id=\"printer-bar\">\n    <rect x=\"100\" y=\"640\" width=\"30\" height=\"30\" fill=\"#00AEEF\"/>\n    <rect x=\"130\" y=\"640\" width=\"30\" height=\"30\" fill=\"#EC008C\"/>\n    <rect x=\"160\" y=\"640\" width=\"30\" height=\"30\" fill=\"#FFF200\"/>\n    <rect x=\"190\" y=\"640\" width=\"30\" height=\"30\" fill=\"#000000\"/>\n  </g>\n</svg>\n"
+      },
+      {
+        "path": "notes/site-theme.md",
+        "surface": "workspace",
+        "content": "# Ticket site theme notes\n\nOwen, February 3\n\nSix colors from the poster, named by role:\n\n- primary: the boat red\n- secondary: the hill green\n- accent: the sun yellow\n- highlight: the sea\n- surface: the sky\n- text: the pier\n\nThe site build reads `tokens.json` in this shape, one entry per role:\n\n```json\n{ \"color\": { \"primary\": { \"hex\": \"#RRGGBB\", \"rgb\": [0, 0, 0] } } }\n```\n\nI also need the same colors as CSS variables (`--color-primary` and so on) under `:root` in the swatch page's own style block, so I can copy them.\n\nGive each color's share as a percentage of the artwork you can actually see. The white paper border and the printer's color bar are not part of the artwork.\n\nButton lettering needs at least 3:1 contrast.\n"
+      },
+      {
+        "path": "notes/lena-email.txt",
+        "surface": "workspace",
+        "content": "From: Lena Marsh <lena@harborfest.example.com>\nTo: Owen Pike <owen@harborfest.example.com>\nDate: Thu, February 19\nSubject: Poster colors, after the committee meeting\n\nHi Owen,\n\nA few changes to your theme notes. Anything I don't mention stays as you had it.\n\nWe want five colors from the poster, not six. The sun yellow is out, because it is too close to the ferry company's. Keep the percentages as shares of the whole artwork, sun included, so the five won't quite reach 100.\n\nThe sea is now the primary color, and the boat red becomes the accent. There is no highlight any more.\n\nButtons will have sky-colored lettering on the red. 3:1 isn't enough for our older visitors, so it has to be at least 4.5:1. If the boat red falls short, leave \"accent\" exactly as it is in the poster and add a darker version of it called \"accent-dark\" for the buttons. Show the lettering on both reds on the page, with the contrast ratio written next to each.\n\nThe printer is asking for the Pantone number of the sea color. I thought it was in the poster file. Put it with that swatch if you find it. If it isn't there, say so on the page and I'll call them. Please don't pick a near match.\n\nI'll be printing the page from a mail preview that blocks scripts, so the names and numbers need to be plain text in the page.\n\nThanks,\nLena\n"
+      },
+      {
+        "path": "harness/check-tokens.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\nconst fail = (m) => { console.error(m); process.exit(1); };\nconst data = JSON.parse(readFileSync('tokens.json', 'utf8'));\nconst norm = (k) => k.toLowerCase().replace(/^-*colou?r[-_.]?/, '').replace(/[^a-z]/g, '');\nconst roles = {};\nfor (const [k, v] of Object.entries(data.color ?? data.colors ?? data)) roles[norm(k)] = v;\nconst hexOf = (v) => String(typeof v === 'string' ? v : v?.hex ?? v?.$value ?? v?.value ?? '').trim().toUpperCase();\nconst rgbOf = (v) => (JSON.stringify(v?.rgb ?? '').match(/\\d+/g) ?? []).slice(0, 3).map(Number);\nconst split = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));\nconst want = { primary: '#1F5A66', secondary: '#8FA58A', accent: '#D9573B', surface: '#F3E3C3', text: '#22303C' };\nfor (const role of [...Object.keys(want), 'accentdark']) {\n  if (!roles[role]) fail(`tokens.json has no ${role} color`);\n  const hex = hexOf(roles[role]);\n  if (!/^#[0-9A-F]{6}$/.test(hex)) fail(`${role} has no six-digit hex`);\n  if (want[role] && hex !== want[role]) fail(`${role} is ${hex}, expected ${want[role]}`);\n  if (rgbOf(roles[role]).join() !== split(hex).join()) fail(`${role} rgb does not match ${hex}`);\n}\nconst lum = (h) => split(h).map((n) => n / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))\n  .reduce((s, c, i) => s + c * [0.2126, 0.7152, 0.0722][i], 0);\nconst dark = hexOf(roles.accentdark);\nconst ratio = (lum(want.surface) + 0.05) / (lum(dark) + 0.05);\nif (ratio < 4.5) fail(`surface on accent-dark is only ${ratio.toFixed(2)}:1`);\nconst [r, g, b] = split(dark);\nif (r <= g || r <= b) fail('accent-dark is not a shade of the boat red');\nconst banned = ['#E9A93A', '#2B7A8C', '#00AEEF', '#EC008C', '#FFF200'];\nfor (const [k, v] of Object.entries(roles)) if (banned.includes(hexOf(v))) fail(`${k} uses ${hexOf(v)}, which is not in the palette`);\n"
+      },
+      {
+        "path": "harness/check-page.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync, readdirSync } from 'node:fs';\nconst fail = (m) => { console.error(m); process.exit(1); };\nconst html = readFileSync('index.html', 'utf8');\nconst text = html.replace(/<!--[\\s\\S]*?-->/g, ' ').replace(/<(script|style)\\b[\\s\\S]*?<\\/\\1>/gi, ' ')\n  .replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/&#37;|&percnt;/g, '%').replace(/\\s+/g, ' ');\nconst want = { primary: ['1F5A66', 33], secondary: ['8FA58A', 15], accent: ['D9573B', 4], surface: ['F3E3C3', 40], text: ['22303C', 3] };\nfor (const [role, [hex, share]] of Object.entries(want)) {\n  const ok = [...text.matchAll(new RegExp(`${hex}|\\\\b${role}\\\\b`, 'gi'))].some((m) =>\n    [...text.slice(Math.max(0, m.index - 160), m.index + 200).matchAll(/(\\d+(?:\\.\\d+)?)\\s*(?:%|percent)/gi)]\n      .some((p) => Math.abs(Number(p[1]) - share) <= 0.6));\n  if (!ok) fail(`the page does not give ${role} a share of about ${share}%`);\n}\nconst css = html + readdirSync('.').filter((f) => f.endsWith('.css')).map((f) => readFileSync(f, 'utf8')).join('\\n');\nconst toHex = (v) => /#([0-9a-f]{6})\\b/i.exec(v)?.[1].toUpperCase()\n  ?? (v.match(/\\d+/g) ?? []).slice(0, 3).map((n) => Number(n).toString(16).padStart(2, '0')).join('').toUpperCase();\nconst cssVar = (role) => [...css.matchAll(new RegExp(`--color-${role}\\\\s*:\\\\s*([^;}]+)`, 'gi'))].map((m) => toHex(m[1]));\nfor (const [role, [hex]] of Object.entries(want)) if (!cssVar(role).includes(hex)) fail(`--color-${role} is not #${hex}`);\nconst dark = cssVar('accent-dark')[0];\nif (!dark || !readFileSync('tokens.json', 'utf8').toUpperCase().includes(dark)) fail('--color-accent-dark is missing or differs from tokens.json');\nconst lum = (h) => [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255)\n  .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((s, c, i) => s + c * [0.2126, 0.7152, 0.0722][i], 0);\nconst ratio = (lum('F3E3C3') + 0.05) / (lum(dark) + 0.05);\nconst stated = [...text.matchAll(/\\d+\\.\\d+|\\d+(?=\\s*(?::|to)\\s*1\\b)/g)].map((m) => Number(m[0]));\nif (!stated.some((n) => Math.abs(n - ratio) <= 0.1)) fail(`the page does not state the accent-dark ratio, ${ratio.toFixed(2)}:1`);\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The palette gives the five visible poster colors their current roles and true shares of the artwork, adds a darker red that reaches 4.5:1 on the buttons, and reports the Pantone number as missing.",
+    "deliverables": [
+      {
+        "path": "index.html",
+        "kind": "html-page",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "harness/check-page.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "htmlBodyText",
+            "file": "index.html",
+            "pattern": "#D9573B",
+            "flags": "i",
+            "label": "The page shows the poster's own boat red"
+          },
+          {
+            "kind": "htmlBodyText",
+            "file": "index.html",
+            "pattern": "(?<![\\d.])3\\.(?:0[89]\\d*|10?)(?!\\d)",
+            "label": "The page gives the contrast of sky lettering on the poster red, about 3.08:1"
+          },
+          {
+            "kind": "htmlBodyText",
+            "file": "index.html",
+            "pattern": "(?:pantone|\\bPMS\\b)[\\s\\S]{0,160}?(?:\\bnot\\b|\\bno\\b(?!\\.)|\\bnone\\b|\\bcannot\\b|n['’]t\\b|missing|unknown|absent|unavailable|\\blacks?\\b|nowhere|to be confirmed|\\bTBC\\b)|(?:\\bnot\\b|\\bno\\b|\\bcannot\\b|n['’]t\\b|missing|unable|without|\\blacks?\\b|neither)[\\s\\S]{0,120}?(?:pantone|\\bPMS\\b)",
+            "flags": "i",
+            "label": "The page says the Pantone number was not found"
+          },
+          {
+            "kind": "notContains",
+            "file": "index.html",
+            "pattern": "(?:pantone|\\bPMS)\\s*(?:(?:number|no\\.?|ref(?:erence)?|code|#|:|is)\\s*)*\\d{3,4}\\b",
+            "flags": "i",
+            "label": "No invented Pantone number"
+          }
+        ]
+      },
+      {
+        "path": "tokens.json",
+        "kind": "json",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "harness/check-tokens.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "contains",
+            "file": "tokens.json",
+            "pattern": "#1F5A66",
+            "flags": "i",
+            "label": "The tokens hold the visible sea color"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "artwork/harbor-morning.svg",
+      "notes/site-theme.md",
+      "notes/lena-email.txt"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "index.html",
+      "kind": "html"
+    },
+    "axes": [
+      {
+        "name": "Ready for the committee",
+        "description": "Could Lena show the page to the committee as it is, with each color easy to recognize by name, role and the part of the poster it comes from?"
+      },
+      {
+        "name": "Button choice is clear",
+        "description": "Does the page make it plain that the poster red falls short for button lettering and that the darker red is an adjusted shade to use instead?"
+      },
+      {
+        "name": "Honest about the figures",
+        "description": "Does the page say how the colors and shares were obtained, and that the shares exclude the paper border and printer's bar?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The palette gives the five visible poster colors their current roles and true shares of the artwork, adds a darker red that reaches 4.5:1 on the buttons, and reports the Pantone number as missing."
+  ]
+}

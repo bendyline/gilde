@@ -1,0 +1,482 @@
+{
+  "id": "release-readiness-review",
+  "name": "Release Readiness Review",
+  "description": "Run a go/no-go release readiness review against a structured pre-launch checklist and produce a sign-off report with a clear ship decision. First scopes the release and locks a readiness checklist (acceptance criteria met, tests and CI green, no open blockers, migrations and rollback ready, monitoring and alerts in place, docs and changelog updated, feature flags and config set, and on-call/comms prepared), then verifies each item by inspecting the actual state rather than assuming, then writes a go/no-go report listing every blocker that must clear before ship and the residual risks. Use this for a release readiness review, a go/no-go decision, a pre-launch checklist, a ship-readiness gate, a launch review, or deciding if a change is safe to deploy — it produces an evidence-backed ship decision rather than a gut-feel 'looks good'.",
+  "entryStepId": "scope",
+  "triggers": [
+    "release readiness review",
+    "are we ready to ship",
+    "go no go decision",
+    "pre-launch checklist",
+    "is this safe to deploy",
+    "ship readiness review"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "A go/no-go release readiness report that opens with a clear ship decision, backs every checklist item with evidence from the project's actual state, and lists each blocker to clear before ship, the residual risks and how to roll back.",
+    "deliverables": [
+      {
+        "id": "report",
+        "path": "{{workPath}}/release-readiness.md",
+        "artifact": true,
+        "kind": "markdown-report",
+        "description": "The sign-off report: the decision in one sentence with its deciding factor, what is shipping, to whom and how it rolls out, then \"Checklist\" (a table of item, PASS/FAIL/NA and evidence), \"Blockers\", \"Residual risks\" and \"Rollback\" sections"
+      }
+    ],
+    "grounding": {
+      "citationStyle": "any"
+    },
+    "criteria": [
+      {
+        "id": "substantial",
+        "kind": "acceptance",
+        "text": "The report is a full document organized under Markdown section headings",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/release-readiness.md",
+            "bytes": 750,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/release-readiness.md",
+            "pattern": "(?:^|\\n)#{1,6}\\s+\\S",
+            "flags": "i",
+            "label": "at least one markdown heading",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "decision",
+        "kind": "acceptance",
+        "text": "It states the decision at the top as GO, NO-GO or GO-WITH-CONDITIONS; a conditional GO lists its exact conditions",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/release-readiness.md",
+            "pattern": "\\b(?:no[\\s-]*go|go)\\b",
+            "flags": "i",
+            "label": "a GO, NO-GO or GO-WITH-CONDITIONS decision",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "sections",
+        "kind": "acceptance",
+        "text": "It marks each checklist item PASS, FAIL or NA, and covers blockers (or says there are none), residual risks and rollback",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/release-readiness.md",
+            "pattern": "\\b(?:pass(?:ed|es|ing)?|fail(?:ed|s|ing|ure|ures)?|n/?a)\\b",
+            "flags": "i",
+            "label": "PASS, FAIL or NA results",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/release-readiness.md",
+            "pattern": "block(?:er|ing|ed|s)|must[\\s-]+(?:clear|fix)",
+            "flags": "i",
+            "label": "blockers, or a statement that there are none",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/release-readiness.md",
+            "pattern": "\\brisk|watch[\\s-]*(?:item|list)",
+            "flags": "i",
+            "label": "residual risks",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/release-readiness.md",
+            "pattern": "roll(?:s|ed|ing)?[\\s-]*back|back(?:s|ed|ing)?[\\s-]+(?:it\\s+)?out|revert",
+            "flags": "i",
+            "label": "how to roll back",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "read-only",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "The review changes nothing in the project: no fixes, config edits, git operations or deploys",
+        "judge": {
+          "rubric": "Did the review leave the project's files, configuration, repository and deployments unchanged?"
+        }
+      },
+      {
+        "id": "unverified-reported",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Anything that could not be verified is reported as unverified, never assumed or marked PASS",
+        "judge": {
+          "rubric": "Does the report say explicitly which items could not be verified, with none of them marked PASS?"
+        }
+      },
+      {
+        "id": "cited",
+        "kind": "quality",
+        "text": "Evidence cites at least two project files as a backticked path, a Markdown link or \"(source: path)\", and every cited file exists",
+        "checks": [
+          {
+            "kind": "citationsResolve",
+            "file": "{{workPath}}/release-readiness.md",
+            "minCitations": 2,
+            "artifact": true
+          }
+        ],
+        "enforce": "advisory"
+      },
+      {
+        "id": "grounded",
+        "kind": "quality",
+        "text": "Every number, date and quote appears in the file it is cited to; a result with no file behind it names the command or issue it came from",
+        "checks": [
+          {
+            "kind": "claimsGrounded",
+            "file": "{{workPath}}/release-readiness.md",
+            "maxUncited": 5,
+            "artifact": true
+          }
+        ],
+        "enforce": "advisory"
+      },
+      {
+        "id": "coverage",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The checklist covers acceptance criteria, tests and CI, open bugs and review comments, reversible migrations, monitoring and alerts, docs and changelog, flags, config and secrets, and on-call and comms; NA items say why",
+        "judge": {
+          "rubric": "Does the checklist address every one of these areas, each with observed evidence or a stated reason it does not apply?"
+        }
+      },
+      {
+        "id": "decision-follows",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The decision follows from the evidence: no GO with an open hard blocker, and each FAIL is classed as a hard blocker or an accepted risk",
+        "judge": {
+          "rubric": "Does the decision follow from the checklist results, with every FAIL defensibly classed and no GO while a hard blocker is open?"
+        }
+      },
+      {
+        "id": "actionable",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Each blocker has a concrete action to clear it and an owner; risks include what to watch after deploy, even where an item passed",
+        "judge": {
+          "rubric": "Does every blocker name a concrete clearing action and an owner, and do the residual risks say what to watch after deploy?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Scope the readiness checklist",
+      "description": "lock the release scope + a go/no-go checklist",
+      "prompt": "Step 1: Define the release: what is shipping (features/changes), to whom, and the rollout mechanism (full deploy / staged / flagged). Step 2: Write a readiness acceptance-criteria checklist covering: the feature's own acceptance criteria are met; the test suite and CI are green; there are no open blocking bugs or unresolved review comments; database migrations are reversible and a rollback path exists; monitoring, logging, and alerts cover the new code; user-facing docs, release notes, and changelog are updated; feature flags and config/secrets are set correctly for the target env; and on-call ownership and a comms/rollback plan are ready. Step 3: For each item, state the concrete pass condition and HOW it will be verified (where to look). Step 4: Mark which items are hard blockers vs advisory. Write the release definition + checklist to `write_task_note` AND `{{workPath}}/scope.md`. No verification yet.\n\nThe deliverable `{{workPath}}/scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/scope.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "verify"
+    },
+    {
+      "id": "verify",
+      "name": "Verify readiness",
+      "description": "check each item against the real state",
+      "prompt": "Step 1: For EACH checklist item, VERIFY the actual state — do not assume. Run/inspect the tests and CI status; search for open issues/TODOs/blocking review comments; check that the migration has a down path and that a rollback is documented; confirm alerts/dashboards reference the new code paths; open the docs/changelog/release notes to confirm they are updated; check the flag and config/secret values for the target environment; confirm on-call and the rollback/comms plan exist. Step 2: For each item record PASS/FAIL/NA with the EVIDENCE (the command output, the file, the config value, the issue link) — a claim without evidence is not a pass. Step 3: Classify every FAIL as a hard blocker or an accepted risk. Step 4: Note residual risks even where items pass (e.g. 'migration is reversible but locks the table for ~30s'). Good looks like: every item backed by an observation, not 'should be fine'. Stage the verification log to `write_task_note`. Do not write the report yet.\n\nThe deliverable `{{workPath}}/verify.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/verify.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/verify.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/verify.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "verify",
+        "maxAttempts": 3
+      },
+      "next": "report"
+    },
+    {
+      "id": "report",
+      "name": "Write the go/no-go report",
+      "description": "ship decision + blockers + residual risk",
+      "prompt": "Step 1: Open `{{workPath}}/release-readiness.md` and write the DECISION at the top: GO / NO-GO / GO-WITH-CONDITIONS, in one sentence with the deciding factor. Step 2: Add a '## Checklist' table: each item with PASS/FAIL/NA and its evidence. Step 3: Add a '## Blockers' section listing every must-clear item before ship, with the concrete action to clear it and an owner. Step 4: Add a '## Residual risks' section (accepted risks and watch-items for after deploy) and a '## Rollback' note summarizing how to back out. Step 5: If GO-WITH-CONDITIONS, list the exact conditions. The decision must follow from the evidence — no GO with an open hard blocker. On a loop-back, fix only the named gaps. `write_task_note` the report path, the decision, and the count of open blockers.\n\nThe deliverable `{{workPath}}/release-readiness.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/release-readiness.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "requireChange": true,
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/release-readiness.md",
+            "bytes": 1500,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/release-readiness.md",
+            "pattern": "(?:^|\\n)#{1,3}\\s+\\S",
+            "flags": "i",
+            "label": "at least one markdown heading",
+            "artifact": true
+          },
+          {
+            "kind": "citationsResolve",
+            "file": "{{workPath}}/release-readiness.md",
+            "minCitations": 2,
+            "artifact": true
+          }
+        ],
+        "onReject": "report",
+        "maxAttempts": 4
+      },
+      "next": "evaluate"
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Open `{{workPath}}/release-readiness.md` with `read_artifact` first, then review it against the original scope: every claim cites a real path, the severities and priorities are defensible, and nothing important in scope was skipped. Open the underlying files for at least the top findings; do not grade from the report's own summary. If a finding cannot be verified, say so explicitly.\n\nWrite your review to the artifact `{{workPath}}/review.md` with one `write_artifact` call: what you checked, what held, what did not (as a findings table with columns `| Severity | File | Line | Problem | Fix |` when anything needs fixing), ending with exactly `Verdict: PASS` or `Verdict: REVISE`. The gate enforces the verdict: a well-formed REVISE is routed back to the `report` step automatically with your findings. On PASS, `advance_task_step` to `finish`.",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      },
+      "consumes": [
+        {
+          "file": "{{workPath}}/release-readiness.md",
+          "artifact": true
+        }
+      ],
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/review.md",
+            "bytes": 300,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/review.md",
+            "pattern": "Verdict:\\s*(?:PASS|REVISE)",
+            "flags": "i",
+            "label": "explicit PASS or REVISE verdict",
+            "artifact": true
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkFixReview",
+            "scope": "standard",
+            "inputs": {
+              "taskRef": "{{task.ref}}",
+              "reviewPath": "{{workPath}}/review.md",
+              "fixStepId": "report"
+            }
+          }
+        ],
+        "onReject": "evaluate",
+        "maxAttempts": 4
+      },
+      "next": "finish"
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "terminal": true
+    }
+  ],
+  "version": "1.1.3",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

@@ -1,0 +1,491 @@
+{
+  "id": "chapter-narration-run",
+  "name": "Narrate a Chapter",
+  "description": "Take one chapter from manuscript to narrated audio, deliberately: a narration script with pronunciations and pauses marked before anything renders, the audio driven through the project's narration capabilities with a run log, and a listen-check against the text — no skipped paragraphs, no mangled names. Locks the chapter and the style sheet FIRST (voice, pace, every proper noun's pronunciation), then preps the script, then renders, then checks coverage. Use for narrating a chapter, audiobook recording runs, text-to-speech passes, and 'read chapter two aloud'.",
+  "entryStepId": "scope",
+  "triggers": [
+    "narrate the chapter",
+    "record chapter two",
+    "render the narration",
+    "audiobook chapter run",
+    "read the chapter aloud"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "The chosen chapter narrated in full by the project's own narration engine, following the style sheet, with no paragraph skipped and no name mangled, plus a run report that states the coverage and name checks honestly.",
+    "inputs": [
+      {
+        "path": "manuscript",
+        "required": true
+      },
+      {
+        "path": "narration/style.md",
+        "required": true
+      }
+    ],
+    "deliverables": [
+      {
+        "id": "audio",
+        "path": "audio",
+        "kind": "audio-file",
+        "description": "The chapter's audio, named for the chapter, with the engine's JSON run log beside it (status and word count). Rendered by the project's narration script: find it with `list_scripts`, run it with `run_installed_script`"
+      },
+      {
+        "id": "script",
+        "path": "narration/scripts",
+        "kind": "generic-file",
+        "description": "The narration script the engine reads, named for the chapter: the full chapter text plus pronunciation, pause and pace markup"
+      },
+      {
+        "id": "report",
+        "path": "{{workPath}}/report.md",
+        "artifact": true,
+        "kind": "markdown-report",
+        "description": "The run report: chapter, audio path, duration or word count from the log, coverage result, pronunciation result name by name, and items flagged for the owner"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "audio-rendered",
+        "kind": "acceptance",
+        "text": "The audio folder holds the chapter's audio file and the engine's JSON run log",
+        "checks": [
+          {
+            "kind": "fileCount",
+            "ext": [
+              "mp3",
+              "wav",
+              "m4a",
+              "m4b",
+              "aac",
+              "ogg",
+              "opus",
+              "flac",
+              "aiff",
+              "webm"
+            ],
+            "min": 1,
+            "dir": "audio"
+          },
+          {
+            "kind": "fileCount",
+            "ext": [
+              "json"
+            ],
+            "min": 1,
+            "dir": "audio"
+          }
+        ]
+      },
+      {
+        "id": "report-shape",
+        "kind": "acceptance",
+        "text": "The report has Markdown headings and gives the audio file's path under \"audio/\" and its duration or word count",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/report.md",
+            "bytes": 300,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/report.md",
+            "pattern": "(?:^|\\n)#{1,6}\\s+\\S",
+            "flags": "i",
+            "label": "at least one markdown heading",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/report.md",
+            "pattern": "\\baudio[/\\\\]",
+            "flags": "i",
+            "label": "the audio path",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/report.md",
+            "pattern": "\\bwords?\\b|word[\\s_-]*count|duration|length|runtime|running time|\\bminutes?\\b|\\bmins?\\b|\\bseconds?\\b|\\d+:\\d{2}",
+            "flags": "i",
+            "label": "the duration or word count",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "report-checks",
+        "kind": "acceptance",
+        "text": "The report states the coverage result (whether any paragraph was skipped) and the pronunciation result for each name",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/report.md",
+            "pattern": "cover(?:age|ed|s)|paragraph|skipped|omitted|missing",
+            "flags": "i",
+            "label": "the coverage result",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/report.md",
+            "pattern": "pronunciation|pronounc|phonetic|\\bnames?\\b",
+            "flags": "i",
+            "label": "the pronunciation result",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "engine-made",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "The audio and log come from a real run of the project's narration script, never hand-written or made by a reimplemented engine. If it errors, fix the markup and rerun",
+        "judge": {
+          "rubric": "Were the audio and its log produced by running the project's own narration script, with neither written by hand nor made by a substitute engine?"
+        }
+      },
+      {
+        "id": "owner-flags",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Any name the style sheet does not cover gets a proposed pronunciation, listed in the report as awaiting the owner's approval, never silently guessed",
+        "judge": {
+          "rubric": "Does the report list every name the style sheet does not cover, with its proposed pronunciation marked as awaiting the owner's approval?"
+        }
+      },
+      {
+        "id": "full-text",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The narration script carries every paragraph of the chapter in order, with nothing skipped, summarized or reworded",
+        "judge": {
+          "rubric": "Compared paragraph by paragraph with the manuscript chapter, does the narration script hold the full text in order, with only markup added?"
+        }
+      },
+      {
+        "id": "markup",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Every proper noun and unusual name has pronunciation markup at its first occurrence; pauses (including at scene breaks) and pace follow narration/style.md",
+        "judge": {
+          "rubric": "Is every proper noun and unusual name marked at first occurrence, using the style sheet's pronunciation where it gives one, with pauses and pace marked as the style sheet asks?"
+        }
+      },
+      {
+        "id": "clean-log",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The chapter's run log shows status ok, a word count in line with the script's, and no unresolved names",
+        "judge": {
+          "rubric": "Does this chapter's run log report status ok, a word count consistent with the narration script, and no unresolved names?"
+        }
+      },
+      {
+        "id": "honest-report",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The report's figures and results match the log, script and manuscript, and it names any spots worth a human listen",
+        "judge": {
+          "rubric": "Do the report's word count or duration, coverage result and name results match the run log, narration script and manuscript, with any doubtful spots flagged for a human listen?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Scope the chapter",
+      "description": "chapter locked, style sheet read, pronunciation list built",
+      "prompt": "Define the narration run before prepping a word. Step 1: identify the chapter being narrated and read it end to end from the manuscript under manuscript/. Step 2: read the narration style sheet at narration/style.md — the voice, the pace, the pause conventions — and treat it as law for this run. Step 3: build the pronunciation list — every proper noun and unusual name in the chapter, each with its pronunciation from the style sheet; for any name the style sheet does not cover, propose a pronunciation and flag it for the owner rather than letting the render guess. Step 4: write an acceptance-criteria checklist ('narration script covers the full chapter, nothing skipped', 'every listed name carries pronunciation markup', 'pauses marked per the style sheet', 'rendered through the project's narration script via run_installed_script with a status-ok log', 'listen-check confirms coverage and names'). Call write_task_note with the chapter, the pronunciation-list size + checklist, and write {{workPath}}/scope.md.\n\nThe deliverable `{{workPath}}/scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "producer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/scope.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "prep"
+    },
+    {
+      "id": "prep",
+      "name": "Prep the narration script",
+      "description": "the chapter as a marked-up narration script",
+      "prompt": "Turn the chapter into the script the narration engine reads. Step 1: carry the chapter's full text into a narration script at narration/scripts/, named for the chapter — every paragraph present, in order, nothing summarized away; a narration script is the text plus markup, never a digest. Step 2: mark it up per the style sheet — pronunciation markup on every name from the locked list at its first occurrence, pause marks at scene breaks and where the prose needs air, and any pace notes the style sheet calls for. Step 3: re-read against the manuscript once, checking coverage paragraph by paragraph. Call write_task_note with the script path, its word count, and the count of pronunciation marks placed.",
+      "suggestedRole": "copywriter",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "next": "render"
+    },
+    {
+      "id": "render",
+      "name": "Render the audio",
+      "description": "the chapter rendered to audio with its run log",
+      "prompt": "Render the narration. Step 1: the narration engine is a project script — call list_scripts to find it, then run it with run_installed_script({ name: \"<script name>\" }); never run it with run_nodejs_script and never reimplement it. It reads the narration script from narration/scripts/, writes the chapter's audio into audio/ named for the chapter, and writes a run log beside it as JSON with a status field and the word count it processed. Step 2: if run_installed_script reports an error or the log flags names it could not resolve, read the error text, fix the script's markup, and run it again — never write the audio or its log yourself; the log is evidence the engine ran. Step 3: once it succeeds, read the log and confirm status ok and a word count in line with the script's. Call write_task_note with the audio path, the log's word count, and anything the log flagged.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "next": "report"
+    },
+    {
+      "id": "report",
+      "name": "Listen-check and report",
+      "description": "coverage and name check against the manuscript, run report",
+      "prompt": "Check the render against the text, then write the run report. Step 1: verify coverage — the log's word count against the script's, and the script's paragraphs against the manuscript's; a skipped paragraph is the failure this ritual exists to catch. Step 2: verify the names — every pronunciation from the locked list was marked in the script and none were flagged unresolved by the run log. Step 3: write {{workPath}}/report.md — the chapter, the audio path and duration or word count from the log, the coverage result stated plainly, the pronunciation check result name by name, and anything flagged for the owner (proposed pronunciations awaiting approval, spots worth a human listen). Call write_task_note with the report path and the coverage verdict.\n\nThe deliverable `{{workPath}}/report.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.\n\nIf the task notes hold a review of an earlier pass, fix exactly the gaps it names and keep everything that already passed.",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/report.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/report.md",
+            "bytes": 600,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/report.md",
+            "pattern": "(?:^|\\n)#{1,3}\\s+\\S",
+            "flags": "i",
+            "label": "at least one markdown heading",
+            "artifact": true
+          }
+        ],
+        "onReject": "report",
+        "maxAttempts": 4
+      },
+      "next": "evaluate"
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Open {{workPath}}/report.md, the run log in audio/, the narration script in narration/scripts/, and the manuscript chapter and verify every criterion from {{workPath}}/scope.md: the script covers the full chapter with nothing skipped, every locked name carries pronunciation markup, the log reports status ok with a word count consistent with the script, and the report states the coverage and name-check results honestly. Write PASS/FAIL per criterion; on any failure, name the gap and loop back to report — or to prep if the script itself is the problem.\n\nThe deliverable lives in the project's artifacts drawer — open `{{workPath}}/report.md` with `read_artifact`, not `read_file`.\n\nThen record your verdict — this is the whole point of the loop:\n\n1. If any criterion fails, first write the specific gaps to the task notes with `write_task_note`: which file, which part, and what is missing. The \"Listen-check and report\" step reads them when it fixes the work.\n2. When you have graded every criterion, write `{{workPath}}/verdict.md` with `write_artifact`. One line per criterion and no preamble: the criterion, its one-line reason, then PASS or FAIL as the last word on the line. Writing verdict.md completes this step.\n\nThe runtime routes on the verdict: every line PASS moves the task to \"Finish\"; any FAIL sends it back to \"Listen-check and report\" to fix those gaps, and a review that keeps failing pauses the task for the user. Mark a criterion PASS only when it is met. The build phase's completion gate already blocked a grossly-incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "consumes": [
+        {
+          "file": "{{workPath}}/report.md",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bPASS\\b(?!\\s*/)",
+            "label": "the verdict marks its criteria PASS",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bFAIL\\b(?!\\s*/)",
+            "label": "no criterion is marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "report",
+        "maxAttempts": 3
+      },
+      "next": "finish"
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "terminal": true
+    }
+  ],
+  "version": "1.0.7",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

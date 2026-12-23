@@ -1,0 +1,428 @@
+{
+  "id": "kpi-scorecard",
+  "name": "KPI Scorecard Page",
+  "description": "Build a single-page KPI scorecard that rolls a dataset up into the handful of numbers a team tracks, each shown with its current value, target, and period-over-period change. Defines the KPIs and their exact formulas and targets FIRST (so a number is never ambiguous), then computes the rollups, then builds a clean self-contained HTML scorecard with KPI tiles, deltas, and a tiny trend sparkline each. Use this for a KPI dashboard, a metrics scorecard, an executive summary page, a North Star metrics view, or rolling raw data into headline numbers.",
+  "entryStepId": "kpi-scope",
+  "triggers": [
+    "build a kpi scorecard",
+    "metrics dashboard page",
+    "executive metrics summary",
+    "north star metrics",
+    "roll data into kpis"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "A single-page KPI scorecard that rolls the supplied dataset up into the 4-8 numbers the team tracks. Each shows its current value, its change against a comparison, its target where one exists, and a small trend, all computed correctly from the data.",
+    "deliverables": [
+      {
+        "id": "scorecard",
+        "path": "index.html",
+        "kind": "html-page",
+        "description": "The self-contained scorecard page: one tile per KPI with name, formatted value, delta, target and gap where defined, and a sparkline drawn with Chart.js when the instructions list it, else canvas or inline SVG"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "complete-page",
+        "kind": "acceptance",
+        "text": "index.html is a complete, well-formed HTML page: the document closes, ids are unique and its scripts parse",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "index.html",
+            "bytes": 400
+          },
+          {
+            "kind": "sniff",
+            "file": "index.html",
+            "sniff": "html-complete"
+          },
+          {
+            "kind": "htmlLint",
+            "file": "index.html"
+          }
+        ]
+      },
+      {
+        "id": "trend-drawn",
+        "kind": "acceptance",
+        "text": "The page draws its trend sparklines with Chart.js, canvas or inline SVG",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "svg|canvas|chart",
+            "flags": "i",
+            "label": "a sparkline drawn with Chart.js, canvas or SVG"
+          }
+        ]
+      },
+      {
+        "id": "tiles",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "It shows 4-8 KPIs, or the ones the person named, one tile each, with the KPI's name, its current value formatted in its unit (count, %, currency) and its delta against the prior period or target",
+        "judge": {
+          "rubric": "Does every requested KPI (or 4-8 sensible ones if none were named) have a tile with its name, a correctly formatted current value and a delta against a clear comparison?"
+        }
+      },
+      {
+        "id": "real-values",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Every value, target and trend point comes from the supplied data or the person's request. Nothing is invented, and a KPI with no defined target shows none",
+        "judge": {
+          "rubric": "Can every value, target and trend point be traced to the supplied data or the request, with no invented numbers or targets?"
+        }
+      },
+      {
+        "id": "self-contained",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "The page works on its own with no console errors and loads nothing from the network except Chart.js when the instructions list it",
+        "judge": {
+          "rubric": "Does the page render without console errors and load nothing from the network other than an allowed Chart.js?"
+        }
+      },
+      {
+        "id": "correct-math",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Each KPI uses one exact formula and time window, applied the same way to the current and comparison periods. No denominator is zero, no percentage is mis-scaled, and absolute and % deltas re-derive from the data",
+        "judge": {
+          "rubric": "When KPI values and deltas are re-derived from the data with one consistent formula per KPI, do they match the page, with no zero denominators or mis-scaled percentages?"
+        }
+      },
+      {
+        "id": "delta-direction",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Each delta has an up or down arrow for the change, colored green for better and red for worse by that KPI's good direction, so a drop in a cost or churn KPI is green",
+        "judge": {
+          "rubric": "Does every delta's arrow match the direction of change, and its color match whether that change is good for that KPI?"
+        }
+      },
+      {
+        "id": "targets-trends",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Tiles show the target and the gap to it wherever a target is defined, and each sparkline plots that KPI's own recent periods, about 6-12 where the data has them",
+        "judge": {
+          "rubric": "Are the target and gap shown for every KPI with a defined target, and does each tile's sparkline plot that KPI's real recent series?"
+        }
+      },
+      {
+        "id": "layout",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Tiles run in order of importance in a responsive grid with the headline KPIs largest, so the state of the team reads at a glance on wide and narrow screens",
+        "judge": {
+          "rubric": "Are tiles ordered by importance with headline KPIs largest, in a grid that stays readable on both wide and narrow screens?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "kpi-scope",
+      "name": "Scope the KPIs",
+      "description": "lock each KPI's formula, target, and comparison period",
+      "prompt": "Define each KPI precisely before computing anything. Step 1: list the 4-8 KPIs the scorecard shows, ordered by importance. Step 2: for each, write the exact formula (numerator / denominator), the unit and format (count, %, currency), and the time window. Step 3: define the comparison — period-over-period (this month vs last) or vs a target — and the target value where one exists. Step 4: define 'good' direction (up is good vs down is good) so deltas can be colored. Step 5: write an acceptance-criteria checklist ('every KPI has a precise formula and unit', 'each tile shows current value + delta vs comparison', 'targets shown where defined', 'good/bad direction is correct', 'a small trend is shown per KPI'). Call write_task_note and write the KPI definitions + targets + checklist to {{workPath}}/kpi-scope.md.\n\nThe deliverable `{{workPath}}/kpi-scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "planner",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/kpi-scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/kpi-scope.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/kpi-scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "kpi-scope",
+        "maxAttempts": 3
+      },
+      "next": "compute"
+    },
+    {
+      "id": "compute",
+      "name": "Compute the rollups",
+      "description": "compute each KPI's value, delta, and trend series",
+      "prompt": "Compute every scoped KPI from the data. Step 1: for each KPI apply its exact formula over the current window and record the value. Step 2: compute the same for the comparison window and derive the absolute and % delta and whether it's an improvement given the good-direction. Step 3: build a short trend series (e.g. last 6-12 periods) per KPI for the sparkline. Step 4: attach the target and the gap to target where defined. Step 5: emit data/kpis.json — per KPI { name, value, unit, delta, delta_pct, improved, target, trend[] }. Double-check a denominator isn't zero and a % isn't mis-scaled. Call write_task_note with the headline KPI values and deltas.",
+      "suggestedRole": "data-analyst",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "data/kpis.json",
+        "minBytes": 1,
+        "sniff": "json-valid"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "data/kpis.json",
+            "bytes": 2
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkJsonValid",
+            "scope": "standard",
+            "inputs": {
+              "file": "data/kpis.json"
+            }
+          }
+        ],
+        "onReject": "compute",
+        "maxAttempts": 3
+      },
+      "next": "build"
+    },
+    {
+      "id": "build",
+      "name": "Build the scorecard",
+      "description": "render a self-contained KPI scorecard page",
+      "prompt": "Build a single self-contained index.html scorecard from data/kpis.json. Step 1: render one KPI tile per metric in priority order, each showing the formatted current value, the metric name, and the delta vs comparison with an up/down arrow colored by improvement (green good, red bad per the good-direction). Step 2: show the target and gap where defined. Step 3: draw a small sparkline of the trend series in each tile, with Chart.js when your instructions list it, else canvas or inline SVG; nothing else from the network. Step 4: lay the tiles out in a responsive grid, headline KPIs largest. Step 5: ensure values are real (from the JSON), formatting is correct, and there are no console errors. On a loop-back, fix only the named gaps. Call write_task_note with the path and KPI count.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "consumes": [
+        {
+          "file": "data/kpis.json"
+        }
+      ],
+      "advanceWhen": {
+        "file": "index.html",
+        "minBytes": 1,
+        "sniff": "html-complete"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "index.html",
+            "bytes": 800
+          },
+          {
+            "kind": "htmlLint",
+            "file": "index.html"
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkHtmlComplete",
+            "scope": "standard",
+            "inputs": {
+              "file": "index.html"
+            }
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 4
+      },
+      "next": "evaluate",
+      "libraries": [
+        "chart.js"
+      ]
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Open index.html (render it if possible, else trace the source) and check against {{workPath}}/kpi-scope.md and data/kpis.json. Verify: every scoped KPI appears as a tile with its formatted current value; each tile shows a delta vs the comparison with the correct good/bad color direction; targets and gaps are shown where defined; a trend sparkline renders per KPI from real data; and there are no console errors. Re-derive one KPI's value and delta from the data. Write PASS/FAIL per criterion; any FAIL loops back to build.\n\nThen record your verdict — this is the whole point of the loop:\n\n1. If any criterion fails, first write the specific gaps to the task notes with `write_task_note`: which file, which part, and what is missing. The \"Build the scorecard\" step reads them when it fixes the work.\n2. When you have graded every criterion, write `{{workPath}}/verdict.md` with `write_artifact`. One line per criterion and no preamble: the criterion, its one-line reason, then PASS or FAIL as the last word on the line. Writing verdict.md completes this step.\n\nThe runtime routes on the verdict: every line PASS moves the task to \"Finish\"; any FAIL sends it back to \"Build the scorecard\" to fix those gaps, and a review that keeps failing pauses the task for the user. Mark a criterion PASS only when it is met. The build phase's completion gate already blocked a grossly-incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "consumes": [
+        {
+          "file": "index.html"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bPASS\\b(?!\\s*/)",
+            "label": "the verdict marks its criteria PASS",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bFAIL\\b(?!\\s*/)",
+            "label": "no criterion is marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 3
+      },
+      "next": "finish"
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "terminal": true
+    }
+  ],
+  "version": "1.0.7",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26357"
+}

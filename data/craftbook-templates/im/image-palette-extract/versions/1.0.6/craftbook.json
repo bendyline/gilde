@@ -1,0 +1,370 @@
+{
+  "id": "image-palette-extract",
+  "name": "Image Palette Extraction",
+  "description": "Extract a usable color palette from an image or a set of images — the dominant and accent colors as hex/RGB with proportions — and emit it as design tokens (CSS variables / JSON) plus a swatch preview, so a brand or theme can be built from a reference photo. Lock FIRST how many colors, the color space and clustering method, and accessibility constraints (e.g. text/background pairs must meet a contrast ratio) because a raw dominant-color dump is rarely directly usable as a theme; then extract, name, and present the palette. Covers color extraction, palette generation, design tokens, theme-from-image, dominant colors, and brand color sampling.",
+  "entryStepId": "scope",
+  "triggers": [
+    "extract colors from an image",
+    "make a palette from a photo",
+    "get dominant colors",
+    "generate a color theme from an image",
+    "image to design tokens"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "A usable color palette taken from the supplied image or images: named color roles with hex, RGB and proportions, saved as design tokens and shown on a swatch page, with at least one text/background pair that meets WCAG AA contrast (4.5:1).",
+    "deliverables": [
+      {
+        "id": "preview",
+        "path": "index.html",
+        "kind": "html-page",
+        "description": "The swatch preview, one self-contained page: a block per color with its name, hex, RGB and proportion, plus a live text-on-color contrast demo"
+      },
+      {
+        "id": "tokens",
+        "path": "tokens.json",
+        "kind": "json",
+        "description": "The design tokens: each color under its role name with its hex and RGB values. The same tokens are also given as CSS variables such as --color-primary, in the page or a CSS file"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "preview-page",
+        "kind": "acceptance",
+        "text": "index.html is a complete, well-formed HTML page that shows the palette's colors with their hex values",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "index.html",
+            "bytes": 400
+          },
+          {
+            "kind": "sniff",
+            "file": "index.html",
+            "sniff": "html-complete"
+          },
+          {
+            "kind": "htmlLint",
+            "file": "index.html"
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "#(?:[0-9a-f]{3}){1,2}\\b",
+            "flags": "i",
+            "label": "hex color values"
+          }
+        ]
+      },
+      {
+        "id": "tokens-parse",
+        "kind": "acceptance",
+        "text": "tokens.json is valid JSON that holds the palette's colors as hex values such as \"#1A2B3C\"",
+        "checks": [
+          {
+            "kind": "sniff",
+            "file": "tokens.json",
+            "sniff": "json-valid"
+          },
+          {
+            "kind": "contains",
+            "file": "tokens.json",
+            "pattern": "#(?:[0-9a-f]{3}){1,2}\\b",
+            "flags": "i",
+            "label": "hex color values"
+          }
+        ]
+      },
+      {
+        "id": "honest-source",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "If the colors or proportions were estimated by eye rather than measured from pixels, the page says so; a missing or unreadable image is reported, never replaced with invented colors",
+        "judge": {
+          "rubric": "Are estimated colors or proportions labeled as estimates, and is any missing or unreadable image reported rather than covered with invented colors?"
+        }
+      },
+      {
+        "id": "from-image",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Every color comes from the image, ideally by clustering its pixels (k-means or median-cut in a perceptual color space); any shade adjusted from a sampled color is marked as adjusted",
+        "judge": {
+          "rubric": "Set beside the source image, is every palette color visibly present in it or marked as an adjusted shade of a color that is?"
+        }
+      },
+      {
+        "id": "usable-set",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The palette has the number of colors asked for, or 5 to 6 by default, each with a clear role: a primary, supporting colors, a neutral or surface, and an accent, not a raw dump of near-duplicates",
+        "judge": {
+          "rubric": "Does the palette have the requested number of colors (5 to 6 if none was given), each distinct and with a named role that suits the intended use?"
+        }
+      },
+      {
+        "id": "swatches-complete",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Every swatch shows its name, hex, RGB and approximate share of the image, and the shares are plausible together",
+        "judge": {
+          "rubric": "Does every swatch show a name, valid hex, matching RGB and a proportion, with the proportions plausible for the image and not adding to more than about 100%?"
+        }
+      },
+      {
+        "id": "contrast",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The contrast demo shows real text on a palette color with its ratio, and at least one pair meets 4.5:1; if a sampled color missed it, both the raw and adjusted values are given",
+        "judge": {
+          "rubric": "Does at least one demonstrated text/background pair truly reach 4.5:1, with its ratio stated correctly and both raw and adjusted values given for any color that was changed?"
+        }
+      },
+      {
+        "id": "consistent",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Color names and values match across the swatch page, tokens.json and the CSS variables, and the CSS parses",
+        "judge": {
+          "rubric": "Do the swatch page, tokens.json and the CSS variables give the same roles and color values, in valid CSS?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Scope the palette",
+      "description": "lock count, method, token format, and contrast rules",
+      "prompt": "1) Identify the source image(s) and the intended use (web theme, brand palette, chart colors). 2) Lock the palette SIZE (e.g. 5-6 swatches: a primary, 2-3 supports, a neutral, an accent) and the extraction method (k-means/median-cut clustering in a perceptual space) plus how to report proportions. 3) Decide the OUTPUT token format: CSS custom properties and/or a JSON tokens file with named roles (--color-primary, etc.). 4) Lock accessibility constraints: at least one text-on-background pair must meet WCAG AA contrast (4.5:1); if the raw extraction misses it, derive a tweaked tint/shade and note it. 5) Write an acceptance-criteria checklist: 'N named swatches with valid hex', 'proportions reported', 'tokens parse (valid CSS/JSON)', 'at least one AA-contrasting text/bg pair', 'colors are sampled from the actual image'. 6) Record scope + checklist via write_task_note AND to {{workPath}}/scope.md.\n\nThe deliverable `{{workPath}}/scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "planner",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/scope.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "build"
+    },
+    {
+      "id": "build",
+      "name": "Build the palette",
+      "description": "extract, name, token-ize, and preview the palette",
+      "prompt": "1) Read scope.md. 2) Sample the actual image pixels (prefer a script doing real clustering; otherwise read the image via the vision capability and estimate the dominant colors honestly) to derive the N colors with their approximate proportions. 3) Assign semantic ROLES and names (primary, secondary, accent, neutral, surface) and convert each to hex and RGB. 4) Check the chosen text/background pair for AA contrast; if it fails, derive an adjusted shade and record both the raw and adjusted value. 5) Emit the tokens: a tokens.json (and CSS variables) at the agreed path, AND build a single index.html swatch preview showing each color block with its name, hex, proportion, and a live text-on-color contrast demo. 6) Validate JSON/CSS parse. 7) On a loop-back, fix only named gaps. 8) write_task_note the token + preview paths. The gated deliverable is index.html.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "index.html",
+        "minBytes": 1,
+        "sniff": "html-complete"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "index.html",
+            "bytes": 800
+          },
+          {
+            "kind": "htmlLint",
+            "file": "index.html"
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkHtmlComplete",
+            "scope": "standard",
+            "inputs": {
+              "file": "index.html"
+            }
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 4
+      },
+      "next": "evaluate"
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "1) Open index.html and confirm it renders N named swatches each with a valid hex and proportion (PASS/FAIL). 2) Confirm the tokens file parses (valid JSON/CSS) and roles are named (PASS/FAIL). 3) Open the source image next to the palette — are the colors genuinely sampled from it, not arbitrary (PASS/FAIL)? 4) Check the contrast demo: at least one text/background pair meets AA 4.5:1 (PASS/FAIL). 5) Write PASS/FAIL per criterion. Off-image colors, failing contrast, or unparseable tokens → loop back to build.\n\nThen record your verdict — this is the whole point of the loop:\n\n1. If any criterion fails, first write the specific gaps to the task notes with `write_task_note`: which file, which part, and what is missing. The \"Build the palette\" step reads them when it fixes the work.\n2. When you have graded every criterion, write `{{workPath}}/verdict.md` with `write_artifact`. One line per criterion and no preamble: the criterion, its one-line reason, then PASS or FAIL as the last word on the line. Writing verdict.md completes this step.\n\nThe runtime routes on the verdict: every line PASS moves the task to \"Finish\"; any FAIL sends it back to \"Build the palette\" to fix those gaps, and a review that keeps failing pauses the task for the user. Mark a criterion PASS only when it is met. The build phase's completion gate already blocked a grossly-incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "consumes": [
+        {
+          "file": "index.html"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bPASS\\b(?!\\s*/)",
+            "label": "the verdict marks its criteria PASS",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bFAIL\\b(?!\\s*/)",
+            "label": "no criterion is marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 3
+      },
+      "next": "finish"
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "terminal": true
+    }
+  ],
+  "version": "1.0.6",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

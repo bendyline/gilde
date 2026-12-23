@@ -1,0 +1,132 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Bike repair ticket state machine",
+  "objective": "The ticket machine follows the flow as changed by Odette's later email, refuses every other move with the right error code and an untouched ticket, and comes with tests that would catch a broken machine.",
+  "tags": [
+    "code"
+  ],
+  "prompt": "Repair tickets at our bike shop keep ending up in statuses that make no sense, like collected but never paid for. Please write the ticket logic as a proper state machine that src/desk.js can use as it stands, along with tests I can run with npm test. How a ticket moves is written up in docs/ticket-flow.md, and Odette sent some changes afterward in docs/odette-email.md.",
+  "setup": {
+    "projectName": "Bike repair ticket state machine",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "package.json",
+        "surface": "workspace",
+        "content": "{\n  \"name\": \"fenwick-desk\",\n  \"version\": \"0.3.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test\"\n  }\n}\n"
+      },
+      {
+        "path": "docs/ticket-flow.md",
+        "surface": "workspace",
+        "content": "# How a repair ticket moves\n\nFenwick Cycle Works. Written up by Tomas, September 2.\n\nA ticket is `{ status, quoteCents, paidCents }`. A new one is `received`, with `quoteCents` null and `paidCents` 0.\n\n- **received**: the bike is in the shop. `QUOTE` (carries `cents`) saves the price and moves the ticket to quoted.\n- **quoted**: the customer has a price. `APPROVE` moves it to approved, `DECLINE` to declined. Small jobs, $40 or less, don't need a yes from the customer: `START` takes them straight to in_repair. Bigger ones have to be approved first.\n- **approved**: `START` moves it to in_repair.\n- **in_repair**: `FINISH` moves it to ready.\n- **ready**: `PAY` (carries `cents`) adds to `paidCents` and the ticket stays ready. Part payments are fine, but never more than is still owed. `COLLECT` moves it to collected, only once the quote is paid in full.\n- **declined**: we didn't do the work, but the bike is still here. `COLLECT` moves it to collected with nothing to pay.\n- `CANCEL` moves a ticket to cancelled from received, quoted, approved or in_repair. We hand the bike back on the spot.\n- **collected** and **cancelled** are the end. Nothing happens to a ticket after that.\n\nTexts to the customer: `quote_ready` on QUOTE, `bike_ready` on FINISH, `pickup_unrepaired` on DECLINE. No other move sends one.\n\nAmounts are whole cents above zero. A quote or payment that isn't gets refused as a broken rule.\n\nAnything not listed here is not a move.\n"
+      },
+      {
+        "path": "docs/odette-email.md",
+        "surface": "workspace",
+        "content": "From: Odette Fenwick <odette@fenwickcycles.example.com>\nTo: Tomas Reyl <tomas@fenwickcycles.example.com>\nDate: October 14\nSubject: Re: ticket write-up\n\nTomas,\n\nRead your write-up, it's nearly all right. Changes:\n\n1. Forty dollars is too low now that a tune-up costs more than that. Make the small job limit $60. A job at exactly $60 counts as small.\n2. No cancelling once the mechanic has started. We got stuck with a half-built wheel last month. Before that point it's fine, same as you have it.\n3. People haggle. While a ticket is sitting in quoted we need to be able to QUOTE again: the new price replaces the old one, it stays quoted, and the customer gets the quote text again. Once they've approved, the price is fixed.\n4. Stop texting people who decline. It came across as rude, so I call them now. Leave the wording in the app, I may want it back.\n\nI'm also wondering about a storage charge for bikes left over a month. Haven't decided, so don't put anything in for it.\n\nThe rest stands.\n\nOdette\n"
+      },
+      {
+        "path": "src/desk.js",
+        "surface": "workspace",
+        "content": "// The counter app. All ticket rules live in machine.js, none in here.\nimport { createTicket, transition, TransitionError } from './machine.js';\n\nexport const TEXTS = {\n  quote_ready: 'Your repair quote is ready. Reply or call us to go ahead.',\n  bike_ready: 'Your bike is fixed and ready to collect.',\n  pickup_unrepaired: 'Your bike is ready to pick up, not repaired.',\n};\n\nexport class Desk {\n  constructor(send) {\n    this.tickets = new Map();\n    this.send = send;\n  }\n\n  open(id) {\n    this.tickets.set(id, createTicket());\n  }\n\n  // event looks like { type: 'APPROVE' } or { type: 'PAY', cents: 4500 }\n  apply(id, event) {\n    const ticket = this.tickets.get(id);\n    try {\n      // Returns a new ticket and an array of TEXTS names to send (often\n      // empty). It never edits the ticket it was given.\n      const { state, effects } = transition(ticket, event);\n      this.tickets.set(id, state);\n      for (const name of effects) this.send(id, TEXTS[name]);\n      return { ok: true, status: state.status };\n    } catch (err) {\n      if (!(err instanceof TransitionError)) throw err;\n      // err.code is 'ILLEGAL_MOVE' when that status has no such move, or\n      // 'RULE_FAILED' when the move exists but a rule blocks it (not paid\n      // in full, over the small job limit, bad amount).\n      return { ok: false, code: err.code, status: ticket.status };\n    }\n  }\n}\n"
+      },
+      {
+        "path": "grade/moves.mjs",
+        "surface": "harness",
+        "content": "import assert from 'node:assert/strict';\nimport { resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\nconst load = (f) => import(pathToFileURL(resolve(f)).href);\nconst { createTicket, transition } = await load('src/machine.js');\nconst { Desk, TEXTS } = await load('src/desk.js');\n\nconst fresh = createTicket();\nassert.equal(fresh.status, 'received', 'a new ticket starts in received');\nassert.equal(fresh.quoteCents, null, 'a new ticket has quoteCents null');\nassert.equal(fresh.paidCents, 0, 'a new ticket has paidCents 0');\n\nfunction walk(steps) {\n  let t = createTicket();\n  for (const [type, cents, status, texts = []] of steps) {\n    const where = `${type} from ${t.status}`;\n    const before = JSON.stringify(t);\n    const out = transition(t, cents ? { type, cents } : { type });\n    assert.equal(out.state.status, status, `${where}: wrong next status`);\n    assert.deepEqual([...out.effects], texts, `${where}: wrong texts`);\n    assert.equal(JSON.stringify(t), before, `${where}: edited the old ticket`);\n    t = out.state;\n  }\n  return t;\n}\nconst Q = ['QUOTE', 9000, 'quoted', ['quote_ready']];\nconst A = ['APPROVE', 0, 'approved'];\nconst C = ['CANCEL', 0, 'cancelled'];\nconst done = walk([Q, A, ['START', 0, 'in_repair'], ['FINISH', 0, 'ready', ['bike_ready']],\n  ['PAY', 9000, 'ready'], ['COLLECT', 0, 'collected']]);\nassert.equal(done.quoteCents, 9000, 'the quote is kept on the ticket');\nassert.equal(done.paidCents, 9000, 'the payment is kept on the ticket');\nwalk([Q, ['DECLINE', 0, 'declined'], ['COLLECT', 0, 'collected']]);\nconst again = walk([Q, ['QUOTE', 7000, 'quoted', ['quote_ready']]]);\nassert.equal(again.quoteCents, 7000, 'a second quote replaces the first');\nwalk([C]);\nwalk([Q, C]);\nwalk([Q, A, C]);\n\nconst sent = [];\nconst desk = new Desk((id, text) => sent.push(text));\ndesk.open('T1');\nassert.deepEqual(desk.apply('T1', { type: 'QUOTE', cents: 9000 }), { ok: true, status: 'quoted' });\nassert.deepEqual(desk.apply('T1', { type: 'FINISH' }), { ok: false, code: 'ILLEGAL_MOVE', status: 'quoted' });\nassert.deepEqual(sent, [TEXTS.quote_ready], 'desk.js sends the quote text once');\n"
+      },
+      {
+        "path": "grade/refusals.mjs",
+        "surface": "harness",
+        "content": "import assert from 'node:assert/strict';\nimport { resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\nconst { createTicket, transition, TransitionError } =\n  await import(pathToFileURL(resolve('src/machine.js')).href);\n\nconst start = ['QUOTE', 'APPROVE', 'START'];\n// status: [events that reach it, events that are moves from it]\nconst map = {\n  received: [[], ['QUOTE', 'CANCEL']],\n  quoted: [['QUOTE'], ['QUOTE', 'APPROVE', 'DECLINE', 'START', 'CANCEL']],\n  approved: [['QUOTE', 'APPROVE'], ['START', 'CANCEL']],\n  in_repair: [start, ['FINISH']],\n  ready: [[...start, 'FINISH'], ['PAY', 'COLLECT']],\n  declined: [['QUOTE', 'DECLINE'], ['COLLECT']],\n  collected: [[...start, 'FINISH', 'PAY', 'COLLECT'], []],\n  cancelled: [['CANCEL'], []],\n};\nconst events = ['QUOTE', 'APPROVE', 'DECLINE', 'START', 'FINISH', 'PAY', 'COLLECT', 'CANCEL', 'REFUND'];\n\nfor (const [status, [path, legal]] of Object.entries(map)) {\n  let t = createTicket();\n  for (const type of path) t = transition(t, { type, cents: 9000 }).state;\n  assert.equal(t.status, status, `could not reach ${status}`);\n  for (const type of events.filter((e) => !legal.includes(e))) {\n    const before = JSON.stringify(t);\n    let err;\n    try { transition(t, { type, cents: 100 }); } catch (e) { err = e; }\n    assert.ok(err, `${type} from ${status} must be refused`);\n    assert.ok(err instanceof TransitionError, `${type} from ${status}: not a TransitionError: ${err}`);\n    assert.equal(err.code, 'ILLEGAL_MOVE', `${type} from ${status}: wrong code`);\n    assert.equal(JSON.stringify(t), before, `${type} from ${status}: ticket changed`);\n  }\n}\n"
+      },
+      {
+        "path": "grade/rules.mjs",
+        "surface": "harness",
+        "content": "import assert from 'node:assert/strict';\nimport { resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\nconst { createTicket, transition, TransitionError } =\n  await import(pathToFileURL(resolve('src/machine.js')).href);\n\nconst go = (t, type, cents) => transition(t, cents === undefined ? { type } : { type, cents }).state;\nfunction blocked(t, type, cents, why) {\n  const before = JSON.stringify(t);\n  let err;\n  try { go(t, type, cents); } catch (e) { err = e; }\n  assert.ok(err, `must be refused: ${why}`);\n  assert.ok(err instanceof TransitionError, `${why}: not a TransitionError: ${err}`);\n  assert.equal(err.code, 'RULE_FAILED', `${why}: wrong code`);\n  assert.equal(JSON.stringify(t), before, `${why}: ticket changed`);\n}\nconst quoted = (cents) => go(createTicket(), 'QUOTE', cents);\n\nfor (const cents of [4500, 6000]) {\n  assert.equal(go(quoted(cents), 'START').status, 'in_repair', `a ${cents} cent job starts without approval`);\n}\nblocked(quoted(6001), 'START', undefined, 'starting a $60.01 job without approval');\nblocked(go(quoted(5000), 'QUOTE', 9000), 'START', undefined, 'starting after a new quote over the limit');\n\nlet t = go(go(go(quoted(9000), 'APPROVE'), 'START'), 'FINISH');\nblocked(t, 'COLLECT', undefined, 'collecting with nothing paid');\nfor (const bad of [0, -500, 12.5, undefined]) {\n  blocked(createTicket(), 'QUOTE', bad, `a quote of ${bad}`);\n  blocked(t, 'PAY', bad, `a payment of ${bad}`);\n}\nt = go(t, 'PAY', 4000);\nassert.equal(t.paidCents, 4000, 'a part payment is recorded');\nblocked(t, 'COLLECT', undefined, 'collecting when part paid');\nblocked(t, 'PAY', 5001, 'paying more than is owed');\nt = go(t, 'PAY', 5000);\nassert.equal(t.paidCents, 9000, 'payments add up');\nblocked(t, 'PAY', 1, 'paying again when nothing is owed');\nassert.equal(go(t, 'COLLECT').status, 'collected', 'a paid bike can be collected');\n"
+      },
+      {
+        "path": "grade/tests.mjs",
+        "surface": "harness",
+        "content": "// Runs the finished tests on the finished machine (must pass), then on broken\n// versions of it (must fail).\nimport { spawnSync } from 'node:child_process';\nimport { cpSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { join } from 'node:path';\n\nconst env = { ...process.env };\ndelete env.NODE_TEST_CONTEXT;\n\nfunction run(broken) {\n  const dir = mkdtempSync(join(tmpdir(), 'desk-'));\n  try {\n    cpSync('package.json', join(dir, 'package.json'));\n    cpSync('src', join(dir, 'src'), { recursive: true });\n    if (broken) {\n      renameSync(join(dir, 'src/machine.js'), join(dir, 'src/machine.real.js'));\n      writeFileSync(join(dir, 'src/machine.js'), `export * from './machine.real.js';\nimport { transition as real } from './machine.real.js';\nexport function transition(t, e) {\n${broken}\n}\n`);\n    }\n    return spawnSync(process.execPath, ['src/machine.test.js'], { cwd: dir, env, encoding: 'utf8', timeout: 12000 });\n  } finally {\n    rmSync(dir, { recursive: true, force: true });\n  }\n}\nfunction fail(message) {\n  console.error(message);\n  process.exit(1);\n}\n\nconst good = run();\nif (good.status !== 0) fail(`src/machine.test.js does not pass:\\n${good.stdout}\\n${good.stderr}`);\n\nconst faults = {\n  'illegal moves are silently ignored': `  try { return real(t, e); } catch (err) {\n    if (err.code === 'ILLEGAL_MOVE') return { state: t, effects: [] };\n    throw err;\n  }`,\n  'big jobs start without approval': `  try { return real(t, e); } catch (err) {\n    if (t.status === 'quoted' && e.type === 'START') return { state: { ...t, status: 'in_repair' }, effects: [] };\n    throw err;\n  }`,\n  'FINISH goes to the wrong status': `  const out = real(t, e);\n  return e.type === 'FINISH' ? { ...out, state: { ...out.state, status: 'approved' } } : out;`,\n};\nfor (const [name, code] of Object.entries(faults)) {\n  if (run(code).status === 0) fail(`src/machine.test.js still passes when ${name}`);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The ticket machine follows the flow as changed by Odette's later email, refuses every other move with the right error code and an untouched ticket, and comes with tests that would catch a broken machine.",
+    "deliverables": [
+      {
+        "path": "src/machine.js",
+        "kind": "code-module",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grade/moves.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grade/refusals.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grade/rules.mjs",
+            "timeoutMs": 30000
+          }
+        ]
+      },
+      {
+        "path": "src/machine.test.js",
+        "kind": "code-with-tests",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grade/tests.mjs",
+            "timeoutMs": 60000
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "package.json",
+      "docs/ticket-flow.md",
+      "docs/odette-email.md",
+      "src/desk.js"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "src/machine.js",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Readable table",
+        "description": "Could Tomas check every allowed move against the write-up and the email by reading one transition table, without tracing through branching code?"
+      },
+      {
+        "name": "Helpful refusals",
+        "description": "Does each refusal carry a message that says which move was refused from which status, or which rule blocked it?"
+      },
+      {
+        "name": "Thorough tests",
+        "description": "Do the tests cover every legal move, every illegal pair, both end statuses, and the exact limits ($60.00 against $60.01, paid in full against part paid)?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The ticket machine follows the flow as changed by Odette's later email, refuses every other move with the right error code and an untouched ticket, and comes with tests that would catch a broken machine."
+  ]
+}

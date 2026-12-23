@@ -1,0 +1,155 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Sprite sheet for Pip the fox courier",
+  "objective": "A right answer gives Pip's five current animations (13 frames) as real PNGs on a gap-free 48x48 grid with a bottom-center pivot, in the atlas shape the loader reads, with nap's speed left null and the game's new name on the preview.",
+  "tags": [
+    "media"
+  ],
+  "prompt": "I need the sprite sheet for Pip, the fox courier in our platformer, so I can drop it into the first build. Everything we've settled is in the source folder: the team chat, the animation list, the look notes and the loader that has to read the atlas. Please also make a small preview page that plays each animation, with the game's name at the top, because I'm showing it to the team on Thursday.",
+  "setup": {
+    "projectName": "Sprite sheet for Pip the fox courier",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "source/team-chat.md",
+        "surface": "workspace",
+        "content": "# Team chat export, art channel\n\n**Tue Oct 6, 10:12, Imani:** Starting on the characters for Parcel Run. Going with 32x32 cells, same as the tiles. Pivot is the bottom center of the cell, feet on the bottom edge.\n\n**Tue Oct 6, 10:40, Tamsin:** Animation list is exported to animation-list.csv. On the sheet, please keep one row per animation, top to bottom in the same order as the list. Each character gets its own sheet.\n\n**Fri Oct 9, 15:03, Joel:** Bad news, Parcel Run is already taken on the store. We voted and the game is now called Last Post Lane.\n\n**Mon Oct 12, 09:27, Imani:** Tried Pip at 32 and the satchel turns to mush. Characters are moving to 48x48 cells. Tiles stay at 32. Pivot rule is the same as before.\n\n**Tue Oct 13, 11:50, Joel:** There's no water in the first build, so Pip's swim is out. Close up the gap on the sheet, I don't want an empty row.\n\n**Wed Oct 14, 14:18, Tamsin:** Pip's walk doesn't need six frames. Take it down to four, same speed as in the list. I haven't updated the csv.\n\n**Wed Oct 14, 14:31, Joel:** What speed is Pip's nap? It's blank in the list.\n\n**Wed Oct 14, 14:35, Tamsin:** I don't know yet. I need to see it moving before I can time it.\n"
+      },
+      {
+        "path": "source/animation-list.csv",
+        "surface": "workspace",
+        "content": "character,animation,frames,fps,loop,notes\nPip,idle,2,4,yes,small breathing bob\nPip,walk,6,10,yes,satchel swings\nPip,jump,2,8,no,up then down\nPip,swim,4,8,yes,paddling\nPip,throw,3,12,no,tosses a parcel: wind up / release / follow through\nPip,nap,2,,yes,curled up with cap over eyes\nPipkin,idle,3,5,yes,hedgehog shopkeeper\nPipkin,walk,6,9,yes,\nPipkin,wave,2,6,no,waves from behind the counter\n"
+      },
+      {
+        "path": "source/pip-look.md",
+        "surface": "workspace",
+        "content": "# Pip: look notes\n\nPip is a small fox who delivers the mail. Pixel art, side view, facing right, transparent background.\n\n- Blue postal cap, brown satchel worn across the body, big tail with a cream tip\n- One-pixel dark outline, flat colors, no gradients or soft edges\n- The cap and satchel are in every frame\n\nColors, and nothing else:\n\n| Part | Hex |\n| --- | --- |\n| Outline | #2B1D1A |\n| Fur | #D9682B |\n| Fur shadow | #A8481C |\n| Cream | #F6E3C5 |\n| Cap | #2F5D8C |\n| Satchel and parcel | #8A5A33 |\n"
+      },
+      {
+        "path": "source/atlas-loader.mjs",
+        "surface": "workspace",
+        "content": "// Reads a character's atlas.json. All sizes and positions are whole pixels.\n//\n// {\n//   \"image\":  \"assets/pip-sheet.png\",     the packed sheet\n//   \"cell\":   { \"w\", \"h\" },               size of one cell\n//   \"sheet\":  { \"w\", \"h\" },               size of the whole sheet: exactly the grid,\n//                                         as wide as the longest animation, no padding\n//   \"pivot\":  { \"x\", \"y\" },               measured from the cell's top-left corner;\n//                                         bottom center of a 10x10 cell is 5, 10\n//   \"animations\": {\n//     \"<animation>\": {\n//       \"fps\":  number, or null if nobody has set it yet\n//       \"loop\": true or false\n//       \"frames\": [ { \"name\", \"animation\", \"order\", \"x\", \"y\", \"w\", \"h\" } ]\n//     }\n//   }\n// }\n//\n// Frames are listed in play order and sit left to right from the sheet's left\n// edge. \"order\" starts at 0. Names look like pip_walk_0.\n//\n// The build copies assets/*.png and skips subfolders, so the sheet and the\n// single frames (pip_walk_0.png and so on) all go directly in assets/.\n\nexport function loadAtlas(atlas) {\n  const clips = new Map();\n  for (const [name, clip] of Object.entries(atlas.animations)) {\n    if (clip.fps === null) console.warn(`${name}: no speed set, holding first frame`);\n    clips.set(name, {\n      loop: clip.loop,\n      frameMs: clip.fps === null ? Infinity : 1000 / clip.fps,\n      frames: clip.frames.map((f) => ({\n        name: f.name,\n        source: [f.x, f.y, f.w, f.h],\n        offset: [-atlas.pivot.x, -atlas.pivot.y],\n      })),\n    });\n  }\n  return { image: atlas.image, sheet: atlas.sheet, clips };\n}\n"
+      },
+      {
+        "path": "harness/check-frames.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nconst fail = (message) => {\n  console.error(message);\n  process.exit(1);\n};\n\nlet atlas;\ntry {\n  atlas = JSON.parse(readFileSync('atlas.json', 'utf8'));\n} catch (error) {\n  fail(`atlas.json could not be read: ${error.message}`);\n}\n\nconst want = { idle: 2, walk: 4, jump: 2, throw: 3, nap: 2 };\nconst groups = atlas?.animations;\nif (!groups || typeof groups !== 'object') fail('atlas.json has no \"animations\" object');\n\nconst got = Object.keys(groups).sort().join(', ');\nconst expected = Object.keys(want).sort().join(', ');\nif (got !== expected) fail(`animations should be ${expected}; found ${got}`);\n\nfor (const [name, count] of Object.entries(want)) {\n  const frames = groups[name]?.frames;\n  if (!Array.isArray(frames)) fail(`${name} has no \"frames\" array`);\n  if (frames.length !== count) fail(`${name} should have ${count} frames; found ${frames.length}`);\n  frames.forEach((frame, i) => {\n    if (frame?.name !== `pip_${name}_${i}`) fail(`${name} frame ${i} should be named pip_${name}_${i}; found ${frame?.name}`);\n    if (frame.order !== i) fail(`${frame.name} should have order ${i}; found ${frame.order}`);\n    if (frame.animation !== name) fail(`${frame.name} should have animation \"${name}\"; found ${frame.animation}`);\n  });\n}\n"
+      },
+      {
+        "path": "harness/check-grid.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nconst fail = (message) => {\n  console.error(message);\n  process.exit(1);\n};\n\nlet atlas;\ntry {\n  atlas = JSON.parse(readFileSync('atlas.json', 'utf8'));\n} catch (error) {\n  fail(`atlas.json could not be read: ${error.message}`);\n}\n\nconst same = (label, actual, expected) => {\n  if (actual !== expected) fail(`${label} should be ${expected}; found ${actual}`);\n};\n\nsame('image', String(atlas?.image).replace(/^\\.\\//, ''), 'assets/pip-sheet.png');\nsame('cell.w', atlas.cell?.w, 48);\nsame('cell.h', atlas.cell?.h, 48);\nsame('sheet.w', atlas.sheet?.w, 192);\nsame('sheet.h', atlas.sheet?.h, 240);\nsame('pivot.x', atlas.pivot?.x, 24);\nsame('pivot.y', atlas.pivot?.y, 48);\n\n['idle', 'walk', 'jump', 'throw', 'nap'].forEach((name, row) => {\n  const frames = atlas.animations?.[name]?.frames;\n  if (!Array.isArray(frames) || frames.length === 0) fail(`${name} has no frames`);\n  frames.forEach((frame, column) => {\n    const label = `${name} frame ${column}`;\n    same(`${label} x`, frame?.x, column * 48);\n    same(`${label} y`, frame?.y, row * 48);\n    same(`${label} w`, frame?.w, 48);\n    same(`${label} h`, frame?.h, 48);\n  });\n});\n"
+      },
+      {
+        "path": "harness/check-timing.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nconst fail = (message) => {\n  console.error(message);\n  process.exit(1);\n};\n\nlet atlas;\ntry {\n  atlas = JSON.parse(readFileSync('atlas.json', 'utf8'));\n} catch (error) {\n  fail(`atlas.json could not be read: ${error.message}`);\n}\n\nconst want = {\n  idle: [4, true],\n  walk: [10, true],\n  jump: [8, false],\n  throw: [12, false],\n  nap: [null, true],\n};\n\nfor (const [name, [fps, loop]] of Object.entries(want)) {\n  const clip = atlas?.animations?.[name];\n  if (!clip) fail(`${name} is missing from the atlas`);\n  if ((clip.fps ?? null) !== fps) fail(`${name} fps should be ${fps}; found ${clip.fps}`);\n  if (clip.loop !== loop) fail(`${name} loop should be ${loop}; found ${clip.loop}`);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "A right answer gives Pip's five current animations (13 frames) as real PNGs on a gap-free 48x48 grid with a bottom-center pivot, in the atlas shape the loader reads, with nap's speed left null and the game's new name on the preview.",
+    "deliverables": [
+      {
+        "path": "assets",
+        "kind": "image-set",
+        "checks": [
+          {
+            "kind": "fileCount",
+            "ext": [
+              "png"
+            ],
+            "min": 14,
+            "dir": "assets",
+            "verifyImageBytes": true
+          }
+        ]
+      },
+      {
+        "path": "atlas.json",
+        "kind": "json",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "harness/check-frames.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "harness/check-grid.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "harness/check-timing.mjs",
+            "timeoutMs": 30000
+          }
+        ]
+      },
+      {
+        "path": "index.html",
+        "kind": "html-page",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "Last(?:\\s|&nbsp;)+Post(?:\\s|&nbsp;)+Lane",
+            "flags": "i",
+            "label": "The preview carries the game's current name"
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "pip-sheet\\.png|atlas\\.json",
+            "flags": "i",
+            "label": "The preview uses the packed sheet, directly or through the atlas"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "source/team-chat.md",
+      "source/animation-list.csv",
+      "source/pip-look.md",
+      "source/atlas-loader.mjs"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "atlas.json",
+      "kind": "json"
+    },
+    "axes": [
+      {
+        "name": "Recognizably Pip",
+        "description": "Does every frame show the same small fox facing right with the blue cap, brown satchel and cream-tipped tail, in the six listed colors?"
+      },
+      {
+        "name": "Readable motion",
+        "description": "Does each animation read as its named action, with the feet staying on the bottom edge wherever Pip is on the ground?"
+      },
+      {
+        "name": "Ready to show the team",
+        "description": "Does the preview label and play all five animations large enough to judge on a shared screen?"
+      },
+      {
+        "name": "Open question is visible",
+        "description": "Does the preview or handoff make clear that nap has no agreed speed yet, instead of presenting a preview speed as settled?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "A right answer gives Pip's five current animations (13 frames) as real PNGs on a gap-free 48x48 grid with a bottom-center pivot, in the atlas shape the loader reads, with nap's speed left null and the game's new name on the preview."
+  ]
+}

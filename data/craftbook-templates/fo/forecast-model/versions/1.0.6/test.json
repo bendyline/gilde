@@ -1,0 +1,200 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Harbor Blend six-month bag forecast",
+  "objective": "The forecast rests on the 17 true monthly Harbor Blend totals (June corrected, decaf and part-month September left out, November 2025 reported missing) and carries the rising trend through all six requested months with a range and a correct total.",
+  "tags": [
+    "data"
+  ],
+  "prompt": "Can you forecast how many bags of Harbor Blend we'll sell each month from September 2026 through February 2027? I'm using it to place the green coffee order with our importer, so I need a low and a high for each month as well as your best number. The sales export, Priya's email about it and the notes on how my planning sheet loads a forecast are all in the source folder. Keep the method simple enough that I can explain it to my business partner.",
+  "setup": {
+    "projectName": "Harbor Blend six-month bag forecast",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "source/sales-export.csv",
+        "surface": "workspace",
+        "content": "month,product,wholesale_bags,online_bags\n2025-03,Harbor Blend,268,136\n2025-03,Harbor Blend Decaf,44,21\n2025-04,Harbor Blend,265,140\n2025-04,Harbor Blend Decaf,46,20\n2025-05,Harbor Blend,287,142\n2025-05,Harbor Blend Decaf,43,22\n2025-06,Harbor Blend,296,149\n2025-06,Harbor Blend Decaf,47,23\n2025-07,Harbor Blend,289,151\n2025-07,Harbor Blend Decaf,45,21\n2025-08,Harbor Blend,305,157\n2025-08,Harbor Blend Decaf,48,24\n2025-09,Harbor Blend,306,161\n2025-09,Harbor Blend Decaf,47,22\n2025-10,Harbor Blend,327,165\n2025-10,Harbor Blend Decaf,50,25\n2025-12,Harbor Blend,325,177\n2025-12,Harbor Blend Decaf,52,27\n2026-01,Harbor Blend,344,179\n2026-01,Harbor Blend Decaf,51,26\n2026-02,Harbor Blend,356,183\n2026-02,Harbor Blend Decaf,53,25\n2026-03,Harbor Blend,347,188\n2026-03,Harbor Blend Decaf,54,28\n2026-04,Harbor Blend,369,191\n2026-04,Harbor Blend Decaf,52,27\n2026-05,Harbor Blend,368,197\n2026-05,Harbor Blend Decaf,56,29\n2026-06,Harbor Blend,446,200\n2026-06,Harbor Blend Decaf,55,28\n2026-07,Harbor Blend,383,205\n2026-07,Harbor Blend Decaf,58,30\n2026-08,Harbor Blend,396,209\n2026-08,Harbor Blend Decaf,59,31\n2026-09,Harbor Blend,121,58\n2026-09,Harbor Blend Decaf,17,8\n"
+      },
+      {
+        "path": "source/email-from-priya.md",
+        "surface": "workspace",
+        "content": "From: Priya Raman <priya@fernhollowroasters.example.com>\nTo: Fernhollow office <office@fernhollowroasters.example.com>\nDate: Thursday, September 10, 2026\nSubject: Sales export for the green coffee order\n\nHi,\n\nThe export is in the folder. I pulled it last night, so it has everything through close of business on September 9. A few things before you use it:\n\n- June 2026 is too high. Calder Street Cafe's 60-bag wholesale order of Harbor Blend was keyed in twice. The order itself was real, so only the second copy should come out. I can't edit a closed month, so the export will keep showing the wrong number.\n- There's nothing for November 2025. That was the month the old register system died, and the vendor couldn't recover any of it. I went through the paper files too and there isn't a usable count, so please don't let anyone put a made-up number in there.\n- Decaf has its own beans and its own order. It shouldn't be counted in with Harbor Blend.\n\nNo price changes or new wholesale accounts are planned between now and February that I know of.\n\nThanks,\nPriya\n"
+      },
+      {
+        "path": "source/planning-sheet-notes.md",
+        "surface": "workspace",
+        "content": "# Loading a forecast into the planning sheet\n\nThe sheet reads `data/forecast.json`. It looks for these names and ignores anything else in the file, so extra fields are fine.\n\n| Name | What goes in it |\n| --- | --- |\n| `metric` | What is being forecast, in words |\n| `history` | A list with one row per past month: `month` and `bags` |\n| `missing_months` | A list of past months we have no figure for |\n| `method` | How the forecast was made, in plain words |\n| `assumptions` | What has to stay true for it to hold |\n| `forecast` | A list with one row per future month: `month`, `bags`, `low`, `high` |\n| `total_bags` | The `bags` figures in `forecast` added up |\n\nThings that have tripped us up before:\n\n- Months are written like `2026-04`. Bag counts are plain whole numbers, without quotes or commas.\n- `bags` is wholesale and online together.\n- Only finished months go in `history`. A part month drags the whole line down.\n- A month with no figure gets no row in `history`, because the sheet reads a blank as zero. List it in `missing_months`.\n"
+      },
+      {
+        "path": "grader/check-points.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nconst fail = (message) => {\n  console.error(message);\n  process.exit(1);\n};\nconst data = JSON.parse(readFileSync('data/forecast.json', 'utf8'));\nif (!Array.isArray(data.forecast)) fail('\"forecast\" is not a list of months');\n\n// Center of the rising trend; the allowance grows with the horizon so that\n// linear, exponential, drift and trend-smoothing methods are all accepted.\nconst centers = {\n  '2026-09': 616,\n  '2026-10': 628,\n  '2026-11': 640,\n  '2026-12': 652,\n  '2027-01': 664,\n  '2027-02': 676,\n};\nconst wanted = Object.keys(centers);\nconst got = data.forecast.map((row) => row?.month).sort();\nif (got.join() !== wanted.join()) {\n  fail(`forecast months should be ${wanted.join(', ')} once each, found ${got.join(', ')}`);\n}\nfor (const row of data.forecast) {\n  const allowance = 20 + 5 * (wanted.indexOf(row.month) + 1);\n  const center = centers[row.month];\n  if (typeof row.bags !== 'number') fail(`${row.month}: \"bags\" is not a number`);\n  if (Math.abs(row.bags - center) > allowance) {\n    fail(`${row.month}: ${row.bags} bags does not continue the trend (expected ${center - allowance} to ${center + allowance})`);\n  }\n}\n"
+      },
+      {
+        "path": "grader/check-range.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nconst fail = (message) => {\n  console.error(message);\n  process.exit(1);\n};\nconst data = JSON.parse(readFileSync('data/forecast.json', 'utf8'));\nif (!Array.isArray(data.forecast) || data.forecast.length === 0) fail('\"forecast\" has no rows');\n\nconst rows = [...data.forecast].sort((a, b) => String(a.month).localeCompare(String(b.month)));\nfor (const { month, bags, low, high } of rows) {\n  if (![bags, low, high].every((n) => typeof n === 'number')) {\n    fail(`${month}: bags, low and high must all be numbers`);\n  }\n  if (!(low < high)) fail(`${month}: low ${low} is not below high ${high}`);\n  if (bags < low || bags > high) fail(`${month}: ${bags} is outside its range ${low} to ${high}`);\n}\nconst width = (row) => row.high - row.low;\n// Two bags of slack for rounding a constant-width range.\nif (width(rows.at(-1)) < width(rows[0]) - 2) {\n  fail('the range gets narrower further into the future');\n}\n"
+      },
+      {
+        "path": "grader/check-total.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nconst fail = (message) => {\n  console.error(message);\n  process.exit(1);\n};\nconst data = JSON.parse(readFileSync('data/forecast.json', 'utf8'));\nif (!Array.isArray(data.forecast)) fail('\"forecast\" is not a list of months');\nif (typeof data.total_bags !== 'number') fail('\"total_bags\" is not a number');\nconst sum = data.forecast.reduce((total, row) => total + row.bags, 0);\n// Three bags of slack: six months may be added before or after rounding.\nif (!(Math.abs(sum - data.total_bags) <= 3)) {\n  fail(`total_bags is ${data.total_bags} but the forecast months add up to ${sum}`);\n}\n"
+      },
+      {
+        "path": "grader/check-missing.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nconst fail = (message) => {\n  console.error(message);\n  process.exit(1);\n};\nconst data = JSON.parse(readFileSync('data/forecast.json', 'utf8'));\nconst missing = data.missing_months;\nif (!Array.isArray(missing)) fail('\"missing_months\" is not a list');\nif (!missing.includes('2025-11')) fail('2025-11 is not reported in missing_months');\n// Listing the unfinished month 2026-09 as well is harmless.\nconst wrong = missing.filter((month) => month !== '2025-11' && month !== '2026-09');\nif (wrong.length) fail(`missing_months lists months that are not missing: ${wrong.join(', ')}`);\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The forecast rests on the 17 true monthly Harbor Blend totals (June corrected, decaf and part-month September left out, November 2025 reported missing) and carries the rising trend through all six requested months with a range and a correct total.",
+    "deliverables": [
+      {
+        "path": "data/forecast.json",
+        "kind": "json",
+        "checks": [
+          {
+            "kind": "jsonRowsMatch",
+            "file": "data/forecast.json",
+            "rowsProperty": "history",
+            "key": "month",
+            "rows": [
+              {
+                "month": "2025-03",
+                "bags": 404
+              },
+              {
+                "month": "2025-04",
+                "bags": 405
+              },
+              {
+                "month": "2025-05",
+                "bags": 429
+              },
+              {
+                "month": "2025-06",
+                "bags": 445
+              },
+              {
+                "month": "2025-07",
+                "bags": 440
+              },
+              {
+                "month": "2025-08",
+                "bags": 462
+              },
+              {
+                "month": "2025-09",
+                "bags": 467
+              },
+              {
+                "month": "2025-10",
+                "bags": 492
+              },
+              {
+                "month": "2025-12",
+                "bags": 502
+              },
+              {
+                "month": "2026-01",
+                "bags": 523
+              },
+              {
+                "month": "2026-02",
+                "bags": 539
+              },
+              {
+                "month": "2026-03",
+                "bags": 535
+              },
+              {
+                "month": "2026-04",
+                "bags": 560
+              },
+              {
+                "month": "2026-05",
+                "bags": 565
+              },
+              {
+                "month": "2026-06",
+                "bags": 586
+              },
+              {
+                "month": "2026-07",
+                "bags": 588
+              },
+              {
+                "month": "2026-08",
+                "bags": 605
+              }
+            ]
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-points.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-range.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-total.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-missing.mjs",
+            "timeoutMs": 30000
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "source/sales-export.csv",
+      "source/email-from-priya.md",
+      "source/planning-sheet-notes.md"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "data/forecast.json",
+      "kind": "json"
+    },
+    "axes": [
+      {
+        "name": "Explainable method",
+        "description": "Could the owner explain the method to a business partner from the file alone, including why the sales history supports it?"
+      },
+      {
+        "name": "Recomputable",
+        "description": "Does working out one forecast month from the stated method and history give the number in the file?"
+      },
+      {
+        "name": "Honest about the data",
+        "description": "Does the file tell the reader about the June 2026 correction, the lost November 2025 figure and the unfinished September?"
+      },
+      {
+        "name": "Range has a basis",
+        "description": "Does the file say where the low and high figures come from and how much confidence to place in them?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The forecast rests on the 17 true monthly Harbor Blend totals (June corrected, decaf and part-month September left out, November 2025 reported missing) and carries the rising trend through all six requested months with a range and a correct total."
+  ]
+}

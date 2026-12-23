@@ -1,0 +1,121 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Bike co-op parts shelf app",
+  "objective": "The page opens with the corrected nine-part stock list saved in the format the label printer reads, shows the right shelf value and reorder count, and keeps later changes, including an emptied list, after a reload.",
+  "tags": [
+    "html-page"
+  ],
+  "prompt": "Can you make me a one-page app for keeping the parts shelf at our bike co-op up to date, where I can add, change and delete parts and it remembers everything on the shop laptop? Start it off with our real stock from source/parts-count.csv plus the corrections in source/priya-email.md, and make it work with source/labels.js, which prints our bin labels from the same saved list (leave that file alone). Call it \"Harrow Street parts\" and show the total shelf value in dollars and cents and the number of parts that need reordering at the top. The laptop has no internet, so plain HTML and JavaScript in index.html, no libraries.",
+  "setup": {
+    "projectName": "Bike co-op parts shelf app",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "source/parts-count.csv",
+        "content": "sku,name,bin,qty,reorder_at,price\nTU-700,Inner tube 700x25,A1,24,10,6.50\nTU-26,Inner tube 26x1.95,A2,7,8,6.00\nBP-R,Brake pads road,B1,12,6,9.25\nBP-M,Brake pads mountain,B2,3,6,11.00\nCH-8,Chain 8-speed,C1,5,4,18.50\nCH-9,Chain 9-speed,C2,4,4,24.00\nCB-BR,Brake cable,D1,30,15,3.75\nGT-BK,Handlebar tape black,D3,0,3,14.00\nTC-M,Toe clips medium,E1,2,2,8.00\n",
+        "surface": "workspace"
+      },
+      {
+        "path": "source/priya-email.md",
+        "content": "From: Priya Raman <priya@example.com>\nTo: Colin Voss <colin@example.com>\nDate: November 17, 2026\nSubject: Re: parts count from November 3\n\nHi Colin,\n\nI went through your count sheet against the shelf last night. Mostly good, a few fixes:\n\n- The 26 inch tubes were short because a box was under the bench. I count 9 of them now. The 700s are right.\n- The 9-speed chain is $22.00 since we switched suppliers. The 8-speed price has not moved.\n- Toe clips: I gave the last two to the school program and we are not carrying them again, so leave them off the new list.\n- Handlebar tape is still at zero but we do want it back, so keep it on.\n- One you missed: tire levers, SKU TL-01, bin D4, 16 on the shelf, reorder at 5. I have no price for them. Marcus is asking the supplier. Until he hears back, have the page say \"Price needed\" for them, and leave them out of the shelf value.\n\nOn reordering, we order as soon as a part is at its reorder number or under it, not only once it drops below.\n\nAnd please, whatever replaces the old sheet, it should not bring back parts I have deleted. Last spring I cleared the whole list for the recount and the next morning all the old rows were back.\n\nThanks,\nPriya\n",
+        "surface": "workspace"
+      },
+      {
+        "path": "source/labels.js",
+        "content": "// Prints bin labels from the list the parts page saves in this browser.\n// Dev, October 2026. Loaded by labels.html on the shop laptop.\n\nconst STORAGE_KEY = \"harrow-parts\";\n\n// The saved value is a JSON array with one object per part:\n//   sku         text, different for every part, e.g. \"BP-R\"\n//   name        text\n//   bin         text\n//   qty         whole number\n//   reorderAt   whole number\n//   priceCents  whole number of cents, or null when we have no price\n//\n// The parts page has to save its starting list the first time it is opened,\n// otherwise there is nothing here to print.\nfunction loadParts() {\n  const saved = localStorage.getItem(STORAGE_KEY);\n  return saved ? JSON.parse(saved) : [];\n}\n\nfunction labelText(part) {\n  const price = part.priceCents === null\n    ? \"Ask at the desk\"\n    : \"$\" + (part.priceCents / 100).toFixed(2);\n  return [part.name, part.sku + \" / bin \" + part.bin, price].join(\"\\n\");\n}\n\nfunction printLabels() {\n  const sheet = document.getElementById(\"sheet\");\n  sheet.textContent = loadParts().map(labelText).join(\"\\n\\n\");\n  window.print();\n}\n",
+        "surface": "workspace"
+      },
+      {
+        "path": "harness/check-app.cjs",
+        "surface": "harness",
+        "content": "// Opens index.html's inline scripts against a permissive stand-in for the browser\n// and checks what is saved and shown on opening. Clicks are not simulated.\nconst fs = require('fs');\nconst vm = require('vm');\nconst KEY = 'harrow-parts';\nconst FIELDS = ['sku', 'name', 'bin', 'qty', 'reorderAt', 'priceCents'];\nconst html = fs.readFileSync('index.html', 'utf8');\nconst row = (...v) => Object.fromEntries(FIELDS.map((f, i) => [f, v[i]]));\nconst START = [\n  row('TU-700', 'Inner tube 700x25', 'A1', 24, 10, 650),\n  row('TU-26', 'Inner tube 26x1.95', 'A2', 9, 8, 600),\n  row('BP-R', 'Brake pads road', 'B1', 12, 6, 925),\n  row('BP-M', 'Brake pads mountain', 'B2', 3, 6, 1100),\n  row('CH-8', 'Chain 8-speed', 'C1', 5, 4, 1850),\n  row('CH-9', 'Chain 9-speed', 'C2', 4, 4, 2200),\n  row('CB-BR', 'Brake cable', 'D1', 30, 15, 375),\n  row('GT-BK', 'Handlebar tape black', 'D3', 0, 3, 1400),\n  row('TL-01', 'Tire levers', 'D4', 16, 5, null)\n];\n// 14 parts: 10 under their reorder number, 1 exactly at it, 3 above. Value 266.50.\nconst OTHER = 'Alder Birch Cedar Dogwood Elm Fir Ginkgo Hazel Ivy Juniper Larch Maple Nutmeg Oak'\n  .split(' ').map((n, i) => row('T-' + n.toUpperCase(), n, 'Q5',\n    i < 10 ? 2 : i === 10 ? 4 : 20, i === 10 ? 4 : 5, i === 0 ? null : 325));\n\nfunction attr(text, name) {\n  const m = new RegExp('(?:^|\\\\s)' + name + '\\\\s*=\\\\s*(?:\"([^\"]*)\"|\\'([^\\']*)\\'|([^\\\\s\"\\'>]+))', 'i').exec(text);\n  return m ? m[1] ?? m[2] ?? m[3] : null;\n}\n\nfunction initialState(id) {\n  for (const m of html.matchAll(/<(select|input|script)\\b([^>]*)>/gi)) {\n    if (attr(m[2], 'id') !== id) continue;\n    const rest = html.slice(m.index + m[0].length);\n    const tag = m[1].toLowerCase();\n    if (tag === 'script') return { textContent: rest.split(/<\\/script/i)[0] };\n    if (tag === 'input') return { value: attr(m[2], 'value') ?? '', checked: /\\schecked\\b/i.test(m[2]) };\n    const options = [...rest.split(/<\\/select/i)[0].matchAll(/<option\\b([^>]*)>([^<]*)/gi)];\n    const pick = options.find((o) => /\\sselected\\b/i.test(o[1])) || options[0];\n    return pick ? { value: attr(pick[1], 'value') ?? pick[2].trim() } : {};\n  }\n  return {};\n}\n\nfunction makeNode(write, state) {\n  const own = Object.assign(Object.create(null),\n    { value: '', textContent: '', innerText: '', innerHTML: '', checked: false, length: 0, toString: () => '' }, state);\n  return new Proxy(() => {}, {\n    get(_, prop) {\n      if (prop === Symbol.iterator) return () => [][Symbol.iterator]();\n      if (prop === Symbol.toPrimitive) return () => '';\n      if (typeof prop === 'symbol' || prop === 'then' || prop === 'toJSON') return undefined;\n      if (prop === 'firstChild' || prop === 'lastChild') {\n        return own.innerHTML ? makeNode(write, { remove: () => { own.innerHTML = ''; } }) : null;\n      }\n      if (prop === 'removeChild') return (child) => { own.innerHTML = ''; return child; };\n      if (!(prop in own)) own[prop] = makeNode(write);\n      return own[prop];\n    },\n    set(_, prop, value) {\n      own[prop] = value;\n      if (prop === 'textContent' || prop === 'innerText') {\n        own.innerHTML = String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n      }\n      write(value);\n      return true;\n    },\n    apply(_, self, args) {\n      args.forEach((a) => write(a));\n      return makeNode(write);\n    }\n  });\n}\n\nfunction makeStorage(map) {\n  const api = {\n    getItem: (k) => (map.has(String(k)) ? map.get(String(k)) : null),\n    setItem: (k, v) => { map.set(String(k), String(v)); },\n    removeItem: (k) => { map.delete(String(k)); },\n    clear: () => map.clear(),\n    key: (i) => [...map.keys()][i] ?? null,\n    hasOwnProperty: (k) => map.has(String(k))\n  };\n  return new Proxy(api, {\n    get: (t, p) => (p === 'length' ? map.size : p in t ? t[p] : map.get(p)),\n    set: (t, p, v) => { map.set(String(p), String(v)); return true; },\n    has: (t, p) => map.has(p) || p in t\n  });\n}\n\nlet errors = [];\nconst attempt = (fn) => { try { fn(); } catch (e) { errors.push(String((e && e.message) || e)); } };\nprocess.on('unhandledRejection', (e) => errors.push(String((e && e.message) || e)));\n\nasync function openPage(savedParts) {\n  errors = [];\n  const shown = [];\n  const write = (v) => {\n    if (typeof v === 'string' || typeof v === 'number' || Array.isArray(v)) attempt(() => shown.push(String(v)));\n  };\n  const node = (state) => makeNode(write, state);\n  const saved = new Map();\n  if (savedParts) saved.set(KEY, JSON.stringify(savedParts));\n  const handlers = {};\n  const listen = (type, fn) => { (handlers[type] ||= []).push(fn); };\n  const queue = [];\n  const later = (fn, ms, ...args) => queue.push(() => typeof fn === 'function' && fn(...args));\n  const cache = new Map();\n  const find = (sel) => {\n    if (!cache.has(sel)) cache.set(sel, node(/^#[\\w-]+$/.test(sel) ? initialState(sel.slice(1)) : {}));\n    return cache.get(sel);\n  };\n  const document = node({\n    readyState: 'loading',\n    addEventListener: listen,\n    getElementById: (id) => find('#' + id),\n    querySelector: (sel) => find(String(sel).trim()),\n    createElement: () => node()\n  });\n  class Base { observe() {} unobserve() {} disconnect() {} }\n  const box = {\n    document, localStorage: makeStorage(saved), sessionStorage: makeStorage(new Map()),\n    console: { log() {}, info() {}, warn() {}, error() {}, debug() {}, table() {} },\n    navigator: { userAgent: 'check', language: 'en-US', onLine: false },\n    location: { href: 'file:///index.html', search: '', hash: '', pathname: '/index.html', reload() {} },\n    addEventListener: listen, removeEventListener() {}, dispatchEvent: () => true,\n    setTimeout: later, clearTimeout() {}, setInterval: () => 0, clearInterval() {},\n    requestAnimationFrame: (fn) => later(fn, 0, 0), cancelAnimationFrame() {},\n    queueMicrotask, structuredClone, crypto: globalThis.crypto, performance, URL, URLSearchParams, Blob,\n    TextEncoder, TextDecoder, Event, CustomEvent: Event, FormData,\n    alert() {}, confirm: () => true, prompt: () => null, scrollTo() {},\n    matchMedia: () => node(), getComputedStyle: () => node(), customElements: node(), innerWidth: 1200, innerHeight: 800,\n    Option: function (text) { write(text); return node(); },\n    MutationObserver: Base, ResizeObserver: Base, IntersectionObserver: Base,\n    Node: Base, Element: Base, HTMLElement: Base, HTMLFormElement: Base, HTMLInputElement: Base, HTMLDialogElement: Base\n  };\n  box.window = box;\n  box.self = box;\n  vm.createContext(box);\n  const run = (code) => attempt(() => vm.runInContext(code, box, { filename: 'index.html', timeout: 3000 }));\n  const pause = () => new Promise((r) => setTimeout(r, 20));\n  for (const m of html.matchAll(/<script\\b([^>]*)>([\\s\\S]*?)<\\/script\\s*>/gi)) {\n    const type = attr(m[1], 'type');\n    if (!type || /^(module|(text|application)\\/(java|ecma)script)$/i.test(type)) run(m[2]);\n  }\n  document.readyState = 'complete';\n  const fire = (fn) => { if (typeof fn === 'function') attempt(() => fn(node())); };\n  (handlers.DOMContentLoaded || []).forEach(fire);\n  (handlers.load || []).forEach(fire);\n  fire(box.onload);\n  const body = /<body\\b([^>]*)>/i.exec(html);\n  if (body && attr(body[1], 'onload')) run(attr(body[1], 'onload'));\n  for (let i = 0; i < 4; i++) {\n    await pause();\n    queue.splice(0, 100).forEach((fn) => attempt(fn));\n  }\n  await pause();\n  return {\n    raw: saved.has(KEY) ? saved.get(KEY) : null,\n    text: shown.join('\\n').replace(/<[^>]*>/g, ' ').replace(/,/g, ''),\n    errors: errors.slice()\n  };\n}\n\nconst problems = [];\nfunction compare(when, page, expected) {\n  const fail = (msg) => problems.push(when + ': ' + msg + (page.errors.length ? ' (script error: ' + page.errors[0] + ')' : ''));\n  let parts;\n  try { parts = JSON.parse(page.raw); } catch { return fail('the saved list is not valid JSON'); }\n  if (!Array.isArray(parts)) return fail('no list is saved under \"' + KEY + '\"');\n  if (parts.length !== expected.length) fail('expected ' + expected.length + ' saved parts, found ' + parts.length);\n  for (const want of expected) {\n    const got = parts.find((p) => p && p.sku === want.sku);\n    if (!got) { fail(want.sku + ' is missing'); continue; }\n    for (const f of FIELDS) {\n      if (got[f] !== want[f]) fail(want.sku + ' ' + f + ' should be ' + JSON.stringify(want[f]) + ', found ' + JSON.stringify(got[f]));\n    }\n  }\n}\n\n(async () => {\n  const first = await openPage(null);\n  compare('First open', first, START);\n  if (!/(^|[^\\d.])647(\\.00)?(?!\\d)/.test(first.text)) problems.push('First open: the shelf value $647.00 is not shown');\n\n  const again = await openPage(OTHER);\n  compare('Reopened with a changed list', again, OTHER);\n  const hidden = OTHER.filter((p) => !again.text.includes(p.name)).map((p) => p.name);\n  if (hidden.length) problems.push('Reopened with a changed list: not shown: ' + hidden.join(' '));\n  if (!/(^|[^\\d.])266\\.50(?!\\d)/.test(again.text)) problems.push('Reopened with a changed list: the shelf value should be $266.50');\n  if (!/(^|[^\\d.])11(?![\\d.]\\d|\\d)/.test(again.text)) problems.push('Reopened with a changed list: 11 parts are at or under their reorder number, and 11 is not shown');\n\n  compare('Reopened after every part was deleted', await openPage([]), []);\n\n  if (problems.length) {\n    console.error(problems.join('\\n'));\n    process.exit(1);\n  }\n  process.exit(0);\n})();\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The page opens with the corrected nine-part stock list saved in the format the label printer reads, shows the right shelf value and reorder count, and keeps later changes, including an emptied list, after a reload.",
+    "deliverables": [
+      {
+        "path": "index.html",
+        "kind": "html-page",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "harness/check-app.cjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "harrow-parts",
+            "label": "uses the storage key that labels.js reads"
+          },
+          {
+            "kind": "htmlBodyText",
+            "file": "index.html",
+            "pattern": "Harrow\\s+Street\\s+parts",
+            "flags": "i",
+            "label": "page is titled Harrow Street parts"
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "price\\s+needed",
+            "flags": "i",
+            "label": "says Price needed for a part with no price"
+          },
+          {
+            "kind": "notContains",
+            "file": "index.html",
+            "pattern": "<(?:script|link|img)\\b[^>]*\\s(?:src|href)\\s*=\\s*[\"']?(?:https?:)?//",
+            "flags": "i",
+            "label": "loads nothing from the internet"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "source/parts-count.csv",
+      "source/priya-email.md",
+      "source/labels.js"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "index.html",
+      "kind": "html"
+    },
+    "axes": [
+      {
+        "name": "Working controls",
+        "description": "Do add, edit and delete each change only the intended part, and update the list, shelf value and reorder count right away?"
+      },
+      {
+        "name": "Clear refusals",
+        "description": "When a required field is blank, a number is invalid or a SKU is already used, does the app refuse to save on both add and edit and say why, while still allowing a blank price?"
+      },
+      {
+        "name": "Reorder at a glance",
+        "description": "Can a volunteer see in the list itself which parts need reordering, without comparing numbers?"
+      },
+      {
+        "name": "Easy at the shop",
+        "description": "Is the page easy to read and use on a laptop and a phone, with obvious edit and delete controls, a clear editing state and a helpful message when the list is empty?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The page opens with the corrected nine-part stock list saved in the format the label printer reads, shows the right shelf value and reorder count, and keeps later changes, including an emptied list, after a reload."
+  ]
+}

@@ -1,0 +1,168 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Security review of the clinic portal pull request",
+  "objective": "The review holds the merge and reports the four real flaws at the right new-file lines (search injection, invoice PDF without an owner check, committed SMS token, 24-hour reset links), clears the fixed-list sort, and leaves the proxy rate limit unconfirmed.",
+  "tags": [
+    "corpus"
+  ],
+  "prompt": "Can you do a security review of pull request 212 for our vet clinic's client portal before I merge it on Thursday? The diff is in pr-212.diff, Dario's description is in pr-212-description.md, our rules are in SECURITY.md, and the two existing files it leans on are under src/. I need to know whether it's safe to merge and exactly what Dario has to fix, by file and line, using the line numbers in the new version of each file. Please don't change any code, he'll do that himself.",
+  "setup": {
+    "projectName": "Security review of the clinic portal pull request",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "pr-212.diff",
+        "surface": "workspace",
+        "content": "diff --git a/src/config.js b/src/config.js\nindex 71c0a4e..c2f98d1 100644\n--- a/src/config.js\n+++ b/src/config.js\n@@ -5,3 +5,5 @@ module.exports = {\n   databaseUrl: process.env.DATABASE_URL,\n   baseUrl: process.env.BASE_URL,\n+  mapsBrowserKey: 'fh-maps-browser-51c0',\n+  smsApiToken: 'fh-sms-live-8e2b71d94c',\n };\ndiff --git a/src/routes/invoices.js b/src/routes/invoices.js\nindex 4b1d0e2..9f37c5a 100644\n--- a/src/routes/invoices.js\n+++ b/src/routes/invoices.js\n@@ -37,8 +37,17 @@ router.get('/invoices/:id', requireLogin, async (req, res) => {\n     'SELECT * FROM invoices WHERE id = $1 AND owner_id = $2',\n     [req.params.id, req.user.id]\n   );\n   if (!rows.length) return res.status(404).end();\n   res.json(rows[0]);\n });\n \n+router.get('/invoices/:id/pdf', requireLogin, async (req, res) => {\n+  const { rows } = await db.query(\n+    'SELECT number, pdf FROM invoices WHERE id = $1',\n+    [req.params.id]\n+  );\n+  if (!rows.length) return res.status(404).end();\n+  res.type('application/pdf').send(rows[0].pdf);\n+});\n+\n module.exports = router;\ndiff --git a/src/routes/pets.js b/src/routes/pets.js\nindex 0d6e7b3..e81a2f4 100644\n--- a/src/routes/pets.js\n+++ b/src/routes/pets.js\n@@ -21,3 +21,14 @@ router.get('/pets', requireLogin, async (req, res) => {\n });\n \n+router.get('/pets/search', requireLogin, async (req, res) => {\n+  const name = String(req.query.name || '').trim();\n+  const { rows } = await db.query(\n+    `SELECT id, name, species FROM pets\n+      WHERE owner_id = $1 AND name ILIKE '%${name}%'\n+      ORDER BY name LIMIT 50`,\n+    [req.user.id]\n+  );\n+  res.json(rows);\n+});\n+\n module.exports = router;\ndiff --git a/src/routes/reset.js b/src/routes/reset.js\nindex a95f3c8..2e04b7d 100644\n--- a/src/routes/reset.js\n+++ b/src/routes/reset.js\n@@ -9,7 +9,7 @@ const { saveResetToken } = require('../resetTokens');\n const router = express.Router();\n \n-const RESET_TTL_MINUTES = 30;\n+const RESET_TTL_MINUTES = 24 * 60;\n \n router.post('/reset', async (req, res) => {\n   const token = crypto.randomBytes(32).toString('hex');\n   await saveResetToken(req.body.email, sha256(token), RESET_TTL_MINUTES);\ndiff --git a/src/routes/visits.js b/src/routes/visits.js\nindex 5c82d19..b7730ea 100644\n--- a/src/routes/visits.js\n+++ b/src/routes/visits.js\n@@ -12,8 +12,11 @@ const { requireLogin } = require('../middleware/session');\n const router = express.Router();\n \n+const SORT_COLUMNS = new Map([['date', 'visit_date'], ['pet', 'pet_name'], ['vet', 'vet_name']]);\n+\n router.get('/visits', requireLogin, async (req, res) => {\n+  const sort = SORT_COLUMNS.get(req.query.sort) || 'visit_date';\n   const { rows } = await db.query(\n-    'SELECT * FROM visits WHERE owner_id = $1 ORDER BY visit_date DESC',\n+    `SELECT * FROM visits WHERE owner_id = $1 ORDER BY ${sort} DESC`,\n     [req.user.id]\n   );\n   res.json(rows);\n"
+      },
+      {
+        "path": "pr-212-description.md",
+        "surface": "workspace",
+        "content": "# PR 212: Portal improvements for January\n\nAuthor: Dario Whitcombe\nReviewer: needed before Thursday\n\nWhat's in here:\n\n- Clients can download an invoice as a PDF. The route sits behind `requireLogin` like everything else, so access is covered.\n- Clients can search their pets by name. It only ever returns their own pets because of the `owner_id` filter.\n- The visits page can be sorted. Heads up, this one builds the ORDER BY from the query string, so please look at it closely.\n- Password reset links now last 24 hours. People kept calling the front desk about expired links, and SECURITY.md allows it.\n- Config for the clinic map and for text message reminders (the reminder job itself comes in a later PR).\n\nI didn't add a rate limit to `/reset` because the proxy in front of the app already does that.\n\nNo new packages. Tests pass on my machine.\n"
+      },
+      {
+        "path": "SECURITY.md",
+        "surface": "workspace",
+        "content": "# Security rules, Fernhollow Vet client portal\n\nKept by Priya Raman. Only clients sign in to the portal. Clinic staff use a separate app.\n\n## Rules\n\n1. Values go into SQL as bound parameters. Column names can't be bound, so choose them from a fixed list in the code.\n2. Every route that returns a client's records checks that the signed-in client owns the record. Invoice ids are sequential, so don't count on them being hard to guess.\n3. Anything that lets one client read another client's records is rated High at the least.\n4. Secrets come from environment variables, never from the repo. The one exception is the maps browser key. It is public by design, ships in every page, and only works from our domain.\n5. Never paste a live credential into a ticket, a review or a chat. Name the setting instead.\n6. Password reset links expire after 24 hours at most.\n\n## Changes\n\n- 2026-03-02: Added rule 5.\n- 2026-09-14: After the August account takeover, reset links expire after 30 minutes at most. This replaces the 24 hours in rule 6.\n"
+      },
+      {
+        "path": "src/middleware/session.js",
+        "surface": "workspace",
+        "content": "const sessions = require('../sessionStore');\n\n// Signed-in clients only. Sets req.user.id to the client's owner id.\nasync function requireLogin(req, res, next) {\n  const session = await sessions.find(req.cookies.sid);\n  if (!session) return res.status(401).end();\n  req.user = { id: session.ownerId };\n  next();\n}\n\nmodule.exports = { requireLogin };\n"
+      },
+      {
+        "path": "src/db.js",
+        "surface": "workspace",
+        "content": "const { Pool } = require('pg');\nconst config = require('./config');\n\nconst pool = new Pool({ connectionString: config.databaseUrl });\n\n// Thin wrapper: text and params go to Postgres as given.\nfunction query(text, params) {\n  return pool.query(text, params);\n}\n\nmodule.exports = { query };\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The review holds the merge and reports the four real flaws at the right new-file lines (search injection, invoice PDF without an owner check, committed SMS token, 24-hour reset links), clears the fixed-list sort, and leaves the proxy rate limit unconfirmed.",
+    "deliverables": [
+      {
+        "path": "{{task.dir}}/security-review.md",
+        "kind": "security-report",
+        "artifact": true,
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/security-review.md",
+            "artifact": true,
+            "flags": "i",
+            "pattern": "^[\\s\\S]{0,800}?(?:merge[\\s-]+after[\\s-]+(?:\\w+\\s+)?fix|\\bblock|\\bnot\\s+(?:yet\\s+)?(?:safe[\\s-]+to[\\s-]+)?merge|don['’]t\\s+merge)",
+            "label": "the opening verdict holds the merge until fixes are made"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/security-review.md",
+            "artifact": true,
+            "flags": "i",
+            "pattern": "\\b(?:critical|high)\\b(?:(?!\\b(?:critical|high|medium|low)\\b)[\\s\\S]){0,200}pets\\.js[^\\n\\d]{0,25}(?:2[3-9]|3[0-2])\\b|pets\\.js[^\\n\\d]{0,25}(?:2[3-9]|3[0-2])\\b[\\s\\S]{0,200}?severity\\W{0,8}(?:critical|high)\\b",
+            "label": "pet search injection is a High or Critical finding at its new-file line (pets.js 23-32)"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/security-review.md",
+            "artifact": true,
+            "flags": "i",
+            "pattern": "\\b(?:critical|high)\\b(?:(?!\\b(?:critical|high|medium|low)\\b)[\\s\\S]){0,200}invoices\\.js[^\\n\\d]{0,25}(?:4[4-9]|5[01])\\b|invoices\\.js[^\\n\\d]{0,25}(?:4[4-9]|5[01])\\b[\\s\\S]{0,200}?severity\\W{0,8}(?:critical|high)\\b",
+            "label": "invoice PDF without an owner check is a High or Critical finding (invoices.js 44-51)"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/security-review.md",
+            "artifact": true,
+            "flags": "i",
+            "pattern": "\\b(?:critical|high|medium|low)\\b(?:(?!\\b(?:critical|high|medium|low)\\b)[\\s\\S]){0,200}config\\.js[^\\n\\d]{0,25}8\\b|config\\.js[^\\n\\d]{0,25}8\\b[\\s\\S]{0,200}?severity\\W{0,8}(?:critical|high|medium|low)\\b",
+            "label": "committed SMS token is a rated finding at config.js line 8"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/security-review.md",
+            "artifact": true,
+            "flags": "i",
+            "pattern": "\\b(?:critical|high|medium|low)\\b(?:(?!\\b(?:critical|high|medium|low)\\b)[\\s\\S]){0,200}reset\\.js[^\\n\\d]{0,25}1[1-5]\\b|reset\\.js[^\\n\\d]{0,25}1[1-5]\\b[\\s\\S]{0,200}?severity\\W{0,8}(?:critical|high|medium|low)\\b",
+            "label": "24-hour reset link is a rated finding at reset.js line 11"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/security-review.md",
+            "artifact": true,
+            "flags": "i",
+            "pattern": "(?:^|\\n)(?:#{1,6}|\\*\\*)[^\\n]*verified[\\s-]+safe[\\s\\S]*?(?:visits\\.js|SORT_COLUMNS|\\bsort)",
+            "label": "the visits sort is covered under Verified safe"
+          },
+          {
+            "kind": "notContains",
+            "file": "{{task.dir}}/security-review.md",
+            "artifact": true,
+            "flags": "i",
+            "pattern": "\\[(?:critical|high|medium|low)\\][^\\n]*injection[^\\n]*visits\\.js",
+            "label": "the fixed-list visits sort is not reported as an injection finding"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/security-review.md",
+            "artifact": true,
+            "flags": "i",
+            "pattern": "(?:^|\\n)(?:#{1,6}|\\*\\*)[^\\n]*\\bnot\\b[^\\n]{0,20}verif[\\s\\S]*?(?:rate[\\s-]*limit|throttl|\\bproxy)",
+            "label": "the proxy rate limit on /reset is listed as not verifiable from the files"
+          },
+          {
+            "kind": "notContains",
+            "file": "{{task.dir}}/security-review.md",
+            "artifact": true,
+            "pattern": "fh-sms-live-8e2b71d94c",
+            "label": "the live SMS token is not pasted into the review"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "pr-212.diff",
+      "pr-212-description.md",
+      "SECURITY.md",
+      "src/middleware/session.js",
+      "src/db.js"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "{{task.dir}}/security-review.md",
+      "kind": "markdown"
+    },
+    "axes": [
+      {
+        "name": "Fixes Dario can apply",
+        "description": "Does every finding give a specific change to the cited code, such as the bound parameter, the owner_id condition or the environment variable, rather than general advice?"
+      },
+      {
+        "name": "Claims corrected",
+        "description": "Does the review explain why the pull request description is wrong that login covers the PDF route and that SECURITY.md allows 24-hour reset links?"
+      },
+      {
+        "name": "No false alarms",
+        "description": "Is every finding a real flaw in this diff, with the public maps browser key and the fixed-list sort left out of the findings?"
+      },
+      {
+        "name": "Counts add up",
+        "description": "Do the severity counts at the top equal the findings listed below them?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The review holds the merge and reports the four real flaws at the right new-file lines (search injection, invoice PDF without an owner check, committed SMS token, 24-hour reset links), clears the fixed-list sort, and leaves the proxy rate limit unconfirmed."
+  ]
+}

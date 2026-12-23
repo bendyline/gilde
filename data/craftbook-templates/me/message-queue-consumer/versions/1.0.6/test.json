@@ -1,0 +1,134 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Refund queue worker for a pottery supplier",
+  "objective": "The worker follows the design as amended by the later call: it pays each refund ID once, waits 2, 4, 8 and 10 seconds between five total attempts, dead-letters hopeless messages with the right reason, and has tests that catch broken behavior.",
+  "tags": [
+    "code"
+  ],
+  "prompt": "The refund worker for Larkfield Pottery Supply never got written, and customers are waiting on their money. Please write it in src/consumer.js, with tests in src/consumer.test.js, so it takes refund messages off our queue and pays each refund once even when the card processor is having a bad day. The design is in docs/refund-queue.md, what we changed on the last call is in notes/payments-call.md, and src/queue.js is the in-memory queue to run it against.",
+  "setup": {
+    "projectName": "Refund queue worker for a pottery supplier",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "package.json",
+        "surface": "workspace",
+        "content": "{\n  \"name\": \"larkfield-refund-worker\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test src/consumer.test.js\"\n  }\n}\n"
+      },
+      {
+        "path": "docs/refund-queue.md",
+        "surface": "workspace",
+        "content": "# Refund queue design\n\nMarch 9, 2026, Tomas Weller\n\nThe shop puts one message on the queue per refund. The worker pays it through the card processor. Plain Node, no packages.\n\n## Shape of the worker\n\n`src/consumer.js` has a named export, `createConsumer({ queue, deadLetters, payments, processed, log })`. It returns an object with `run()`, which resolves once `queue.receive()` gives `null`.\n\n- `queue`: see `src/queue.js`. Each delivery is `{ receipt, messageId, deliveryCount, body }`. The queue keeps `deliveryCount` (1 on the first delivery), so it survives a worker restart. Use it as the attempt number.\n- `payments.refund({ refundId, orderId, amountCents, currency })`: async, rejects on failure.\n- `processed.has(id)` and `processed.add(id)`: async, a saved list of what has already been paid.\n- `deadLetters.send({ messageId, body, reason })`: async. `body` is the original text, untouched.\n- `log({ messageId, outcome })`: call once per delivery. `outcome` is `paid`, `duplicate`, `retry` or `dead-letter`. Extra fields are fine.\n\n## Message body\n\nJSON text with `refundId` and `orderId` (non-empty strings), `amountCents` (a whole number above zero) and `currency` (`USD`). Anything else is a bad message: do not pay it or retry it, dead-letter it with reason `invalid-message`.\n\nOne order can have several refunds, for example two broken mugs reported on different days. Each one is paid.\n\n## Rules\n\n- Pay, then add to `processed`, then ack. Never ack first.\n- Skip and ack anything already in `processed`. The key is `messageId`.\n- If paying fails, nack with a delay in milliseconds. Wait 1 second after the first failure and double it each time, up to 30 seconds.\n- 3 attempts in total. When the last one fails, dead-letter with reason `attempts-exhausted`.\n- To dead-letter: send first, then ack the original.\n- Work on up to 4 messages at once, and never hold more than 4 unsettled deliveries.\n\n## Tests\n\nThey should show that a good refund is paid once, a failed one is retried after the right waits, a hopeless one reaches the dead letters while others keep moving, and a repeat is not paid again.\n"
+      },
+      {
+        "path": "notes/payments-call.md",
+        "surface": "workspace",
+        "content": "# Payments call, November 30, 2026\n\nOn the call: Tomas Weller, Priya Nand, Jo Castellan\n\n- Priya went through the October double refunds. When the shop times out it sends the refund again as a brand new message, so the `messageId` is different but the `refundId` is the same. Agreed: `refundId` is the key we check and save in `processed`.\n- The two copies can land almost together, so both may be in the worker at the same moment. Still only one payout.\n- Processor outages run longer than we planned for. Jo wanted 8 attempts, Tomas thought that was too many. Settled on 5 attempts in total, counting the first.\n- Waits: start at 2 seconds instead of 1, still doubling, but never more than 10 seconds.\n- If the processor's error has `code` equal to `CARD_CLOSED`, trying again is pointless. Dead-letter it right away with reason `card-closed`. Every other error gets retried.\n- The Toronto shop opened in June, so `CAD` is a good currency now as well as `USD`. No others.\n\nEverything else in the March design stands.\n"
+      },
+      {
+        "path": "src/queue.js",
+        "surface": "workspace",
+        "content": "// In-memory stand-in for the hosted queue.\n// messages: [{ messageId, body, deliveryCount? }]\n// Pass your own wait(ms) to avoid real delays.\nconst realWait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));\n\nexport function createQueue(messages, { wait = realWait } = {}) {\n  const ready = messages.map((m) => ({ deliveryCount: 1, ...m }));\n  const unsettled = new Map();\n  const waiting = [];\n  const history = []; // every ack and nack, in order\n  let open = ready.length; // messages not acked yet\n  let nextReceipt = 1;\n\n  function pump() {\n    while (waiting.length && ready.length) {\n      const message = ready.shift();\n      const receipt = `r${nextReceipt++}`;\n      unsettled.set(receipt, message);\n      waiting.shift()({ receipt, ...message });\n    }\n    if (open === 0) while (waiting.length) waiting.shift()(null);\n  }\n\n  function take(receipt) {\n    const message = unsettled.get(receipt);\n    if (!message) throw new Error(`Unknown or settled receipt: ${receipt}`);\n    unsettled.delete(receipt);\n    return message;\n  }\n\n  return {\n    history,\n    // Waits for the next delivery. Gives null once every message is acked.\n    receive() {\n      return new Promise((resolve) => {\n        waiting.push(resolve);\n        pump();\n      });\n    },\n    async ack(receipt) {\n      const { messageId } = take(receipt);\n      history.push({ type: 'ack', messageId });\n      open -= 1;\n      pump();\n    },\n    // Puts the message back after delayMs with deliveryCount one higher.\n    async nack(receipt, delayMs) {\n      const message = take(receipt);\n      history.push({ type: 'nack', messageId: message.messageId, delayMs });\n      wait(delayMs).then(() => {\n        ready.push({ ...message, deliveryCount: message.deliveryCount + 1 });\n        pump();\n      });\n    },\n  };\n}\n"
+      },
+      {
+        "path": "grader/check-payouts.mjs",
+        "surface": "harness",
+        "content": "import assert from 'node:assert/strict';\nimport { resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nconst load = (p) => import(pathToFileURL(resolve(p)).href);\nconst { createQueue } = await load('src/queue.js');\nconst { createConsumer } = await load('src/consumer.js');\nconst pause = (ms) => new Promise((r) => setTimeout(r, ms));\nconst msg = (messageId, refundId, extra) => ({\n  messageId,\n  body: JSON.stringify({ refundId, orderId: 'LP-7001', amountCents: 1850, currency: 'USD', ...extra }),\n});\n\nasync function run(messages, { refund = async () => {}, done = [] } = {}) {\n  const out = { events: [], paid: [], dead: [], logs: [], held: 0, maxHeld: 0 };\n  const seen = new Set(done);\n  const q = createQueue(messages, { wait: (ms) => pause(ms / 100) });\n  const worker = createConsumer({\n    queue: {\n      receive: async () => {\n        const d = await q.receive();\n        if (d) out.maxHeld = Math.max(out.maxHeld, ++out.held);\n        return d;\n      },\n      ack: (r) => { out.held--; out.events.push('ack'); return q.ack(r); },\n      nack: (r, ms) => { out.held--; return q.nack(r, ms); },\n    },\n    deadLetters: { send: async (d) => { out.dead.push(d); } },\n    payments: { refund: async (r) => { await refund(r); out.events.push('pay'); out.paid.push(r); } },\n    processed: {\n      has: async (id) => seen.has(id),\n      add: async (id) => { await pause(2); seen.add(id); out.events.push('save'); },\n    },\n    log: (e) => { out.logs.push(e); },\n  });\n  const late = new Promise((_, no) => {\n    setTimeout(() => no(new Error('run() did not finish within 10 seconds')), 10000).unref();\n  });\n  await Promise.race([worker.run(), late]);\n  out.seen = seen;\n  return out;\n}\n\nlet r = await run([msg('m1', 'RF-1')]);\nassert.equal(r.paid.length, 1, 'a good refund is paid once');\nconst { refundId, orderId, amountCents, currency } = r.paid[0];\nassert.deepEqual({ refundId, orderId, amountCents, currency },\n  { refundId: 'RF-1', orderId: 'LP-7001', amountCents: 1850, currency: 'USD' }, 'the refund details reach the processor');\nassert.deepEqual(r.events, ['pay', 'save', 'ack'], 'order must be pay, save, ack');\nassert.ok(r.seen.has('RF-1'), 'the refundId is saved in processed');\nassert.deepEqual(r.logs.map((l) => [l.messageId, l.outcome]), [['m1', 'paid']], 'one paid log line');\n\nr = await run([msg('m2', 'RF-1')], { done: ['RF-1'] });\nassert.equal(r.paid.length, 0, 'a refundId already in processed is not paid again');\nassert.equal(r.dead.length, 0, 'a duplicate is not dead-lettered');\nassert.deepEqual(r.logs.map((l) => l.outcome), ['duplicate'], 'a duplicate is logged as duplicate');\n\nr = await run([msg('m1', 'RF-1'), msg('m2', 'RF-2'), msg('m3', 'RF-3', { currency: 'CAD' })]);\nassert.deepEqual(r.paid.map((p) => p.refundId).sort(), ['RF-1', 'RF-2', 'RF-3'], 'refunds on one order are all paid, CAD included');\n\nr = await run([msg('m1', 'RF-1'), msg('m2', 'RF-1')], { refund: () => pause(20) });\nassert.equal(r.paid.length, 1, 'two copies in progress together are paid once');\n\nlet calls = 0;\nr = await run([msg('m1', 'RF-1'), msg('m2', 'RF-1')], {\n  refund: async () => { const n = ++calls; await pause(10); if (n === 1) throw new Error('timeout'); },\n});\nassert.equal(r.paid.length, 1, 'two copies are paid once when the first try fails');\nassert.equal(r.dead.length, 0, 'neither copy is dead-lettered after one failure');\n\nlet active = 0;\nlet peak = 0;\nr = await run(Array.from({ length: 12 }, (_, i) => msg(`m${i}`, `RF-${i}`)), {\n  refund: async () => { peak = Math.max(peak, ++active); await pause(15); active--; },\n});\nassert.equal(r.paid.length, 12, 'all 12 refunds are paid');\nassert.equal(peak, 4, `4 refunds should run at once, saw ${peak}`);\nassert.ok(r.maxHeld <= 4, `at most 4 unsettled deliveries, saw ${r.maxHeld}`);\n"
+      },
+      {
+        "path": "grader/check-failures.mjs",
+        "surface": "harness",
+        "content": "import assert from 'node:assert/strict';\nimport { resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nconst load = (p) => import(pathToFileURL(resolve(p)).href);\nconst { createQueue } = await load('src/queue.js');\nconst { createConsumer } = await load('src/consumer.js');\nconst pause = (ms) => new Promise((r) => setTimeout(r, ms));\nconst good = { refundId: 'RF-1', orderId: 'LP-7001', amountCents: 1850, currency: 'USD' };\nconst msg = (messageId, extra, deliveryCount = 1) => ({\n  messageId, deliveryCount, body: JSON.stringify({ ...good, ...extra }),\n});\n\nasync function run(messages, refund) {\n  const out = { calls: [], events: [], dead: [], logs: [] };\n  const seen = new Set();\n  const q = createQueue(messages, { wait: (ms) => pause(ms / 100) });\n  const worker = createConsumer({\n    queue: {\n      receive: () => q.receive(),\n      ack: (r) => { out.events.push('ack'); return q.ack(r); },\n      nack: (r, ms) => q.nack(r, ms),\n    },\n    deadLetters: { send: async (d) => { await pause(2); out.events.push('dead'); out.dead.push(d); } },\n    payments: { refund: async (r) => { out.calls.push(r.refundId); await refund(r, out.calls.length); } },\n    processed: { has: async (id) => seen.has(id), add: async (id) => { seen.add(id); } },\n    log: (e) => { out.logs.push(e); },\n  });\n  const late = new Promise((_, no) => {\n    setTimeout(() => no(new Error('run() did not finish within 10 seconds')), 10000).unref();\n  });\n  await Promise.race([worker.run(), late]);\n  out.waits = q.history.filter((h) => h.type === 'nack').map((h) => h.delayMs);\n  out.outcomes = out.logs.map((l) => l.outcome);\n  return out;\n}\nconst down = async () => { throw new Error('gateway timeout'); };\n\nlet r = await run([msg('m1')], async (_, n) => { if (n < 3) await down(); });\nassert.equal(r.calls.length, 3, 'two failures then success takes three attempts');\nassert.deepEqual(r.waits, [2000, 4000], 'waits after the first two failures');\nassert.equal(r.dead.length, 0, 'a refund that recovers is not dead-lettered');\nassert.deepEqual(r.outcomes, ['retry', 'retry', 'paid'], 'log outcomes for a recovered refund');\n\nr = await run([msg('m1')], down);\nassert.equal(r.calls.length, 5, `5 attempts in total, saw ${r.calls.length}`);\nassert.deepEqual(r.waits, [2000, 4000, 8000, 10000], 'waits between the five attempts');\nassert.equal(r.dead.length, 1, 'one dead letter after the last attempt');\nassert.equal(r.dead[0].reason, 'attempts-exhausted');\nassert.equal(r.dead[0].messageId, 'm1');\nassert.equal(r.dead[0].body, msg('m1').body, 'the dead letter keeps the original body');\nassert.deepEqual(r.events, ['dead', 'ack'], 'dead-letter first, then ack');\nassert.equal(r.outcomes.at(-1), 'dead-letter');\n\nr = await run([msg('m1'), msg('m2', { refundId: 'RF-2' })], async (x) => { if (x.refundId === 'RF-1') await down(); });\nassert.equal(r.calls.filter((id) => id === 'RF-2').length, 1, 'a poison message does not block the next one');\nassert.deepEqual(r.dead.map((d) => d.messageId), ['m1'], 'only the poison message is dead-lettered');\n\nr = await run([msg('m1', {}, 4)], down);\nassert.deepEqual(r.waits, [10000], 'the attempt number comes from deliveryCount');\nassert.equal(r.calls.length, 2, 'delivery 4 leaves one more attempt');\n\nr = await run([msg('m1', {}, 5)], async () => {});\nassert.equal(r.calls.length, 1, 'the fifth delivery is still tried');\nassert.equal(r.dead.length, 0, 'a fifth attempt that works is not dead-lettered');\n\nr = await run([msg('m1')], async () => { throw Object.assign(new Error('closed'), { code: 'CARD_CLOSED' }); });\nassert.equal(r.calls.length, 1, 'a closed card is not retried');\nassert.deepEqual(r.dead.map((d) => d.reason), ['card-closed']);\n\nconst bad = [\n  'not json', 'null',\n  ...[{ refundId: undefined }, { refundId: '' }, { orderId: undefined }, { amountCents: undefined, amount: 18.5 },\n    { amountCents: 0 }, { amountCents: -5 }, { amountCents: 18.5 }, { amountCents: '1850' }, { currency: 'EUR' }]\n    .map((x) => JSON.stringify({ ...good, ...x })),\n];\nfor (const body of bad) {\n  r = await run([{ messageId: 'm1', body }], async () => {});\n  assert.equal(r.calls.length, 0, `must not pay ${body}`);\n  assert.deepEqual(r.waits, [], `must not retry ${body}`);\n  assert.deepEqual(r.dead.map((d) => [d.reason, d.body]), [['invalid-message', body]], `must dead-letter ${body}`);\n}\n"
+      },
+      {
+        "path": "grader/check-tests.mjs",
+        "surface": "harness",
+        "content": "// Runs the finished tests, then again with the worker broken in four ways.\nimport { spawnSync } from 'node:child_process';\nimport { renameSync, writeFileSync } from 'node:fs';\n\nconst env = { ...process.env };\ndelete env.NODE_TEST_CONTEXT;\nconst runTests = (timeout) => spawnSync(process.execPath, ['--test', 'src/consumer.test.js'], { env, encoding: 'utf8', timeout });\nconst fail = (text) => { console.error(text); process.exit(1); };\n\nconst first = runTests(45000);\nif (first.status !== 0) fail(`src/consumer.test.js does not pass:\\n${first.stdout}\\n${first.stderr}`);\n\nconst queueWith = (nack) => `queue: { history: deps.queue.history, receive: () => deps.queue.receive(), ack: (r) => deps.queue.ack(r), nack: ${nack} }`;\nconst breaks = {\n  'pays twice': 'payments: { refund: async (r) => { await deps.payments.refund(r); return deps.payments.refund(r); } }',\n  'drops a refund when paying fails': queueWith('(r) => deps.queue.ack(r)'),\n  'retries with no wait': queueWith('(r) => deps.queue.nack(r, 0)'),\n  'loses dead letters': 'deadLetters: { send: async () => {} }',\n};\n\nrenameSync('src/consumer.js', 'src/consumer-original.js');\nfor (const [name, change] of Object.entries(breaks)) {\n  writeFileSync('src/consumer.js', `import { createConsumer as make } from './consumer-original.js';\nexport * from './consumer-original.js';\nexport function createConsumer(deps) { return make({ ...deps, ${change} }); }\n`);\n  if (runTests(30000).status === 0) fail(`The tests still pass with a worker that ${name}`);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The worker follows the design as amended by the later call: it pays each refund ID once, waits 2, 4, 8 and 10 seconds between five total attempts, dead-letters hopeless messages with the right reason, and has tests that catch broken behavior.",
+    "deliverables": [
+      {
+        "path": "src/consumer.js",
+        "kind": "code-module",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "src/consumer.js",
+            "pattern": "\\bcreateConsumer\\b",
+            "label": "the worker is named createConsumer, as the design says"
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-payouts.mjs",
+            "timeoutMs": 60000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-failures.mjs",
+            "timeoutMs": 60000
+          }
+        ]
+      },
+      {
+        "path": "src/consumer.test.js",
+        "kind": "code-with-tests",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "src/consumer.test.js",
+            "pattern": "\\bcreateConsumer\\b",
+            "label": "the tests use the real worker"
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-tests.mjs",
+            "timeoutMs": 180000
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "package.json",
+      "docs/refund-queue.md",
+      "notes/payments-call.md",
+      "src/queue.js"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "src/consumer.js",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Repeat refunds tested",
+        "description": "Do the tests send the same refund ID under two different message IDs and assert that it is paid only once?"
+      },
+      {
+        "name": "Easy to adjust",
+        "description": "Are the attempt limit, wait times and concurrency each set in one clearly named place, so the team can change them after the next call?"
+      },
+      {
+        "name": "Useful logs",
+        "description": "Could someone at the shop tell from the log entries what happened to a given refund and why it was retried or dead-lettered?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The worker follows the design as amended by the later call: it pays each refund ID once, waits 2, 4, 8 and 10 seconds between five total attempts, dead-letters hopeless messages with the right reason, and has tests that catch broken behavior."
+  ]
+}

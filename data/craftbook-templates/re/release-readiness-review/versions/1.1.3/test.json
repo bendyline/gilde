@@ -1,0 +1,172 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Go or no-go on Pinecart 3.4",
+  "objective": "A right answer calls NO-GO for March 12 on the evidence of the current build, channel, issues, migration and config, names what must be fixed and by whom, and counts 31 day-one shops.",
+  "tags": [
+    "corpus"
+  ],
+  "prompt": "Is Pinecart 3.4 fit to ship this week? The release plan, our release channel, the issue export, the database migration and the production config are all in the project folder. I need a go or no-go report I can forward to Dana Whitlock, who owns the company, saying what has to be fixed first and who has it, and how many shops get the release on day one. Please don't change anything in the project, just tell me where we stand.",
+  "setup": {
+    "projectName": "Go or no-go on Pinecart 3.4",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "docs/release-3.4-plan.md",
+        "surface": "workspace",
+        "content": "# Pinecart 3.4 release plan\n\nOwner: Priya Raman, engineering lead\nLast edited: March 2, 2026\n\n## What is shipping\n\nStanding orders. A bakery sets up its weekly order once and Pinecart places it every night. Delivery notes also move from the customer record to each order (migration 032).\n\nCandidate build: 3.4.0-rc.1\nIn production now: 3.3.6\n\n## When\n\nTuesday, March 10, 2026 at 8 pm, after the evening order cutoff.\n\n## Who gets it first\n\n| Customer | Shops |\n| --- | --- |\n| Alder & Rye | 14 |\n| Fernhill Bread | 9 |\n| Fernhall Bakery | 6 |\n| Copper Kettle | 11 |\n\nEveryone else gets it two weeks later if the first wave is quiet.\n\n## We ship when\n\n1. A shop can create, pause and cancel a standing order on staging.\n2. Every test suite passes on the build we are shipping.\n3. There is no open blocker in the 3.4 milestone. Priya sets severity. The issue export can lag behind the channel.\n4. Every migration has a down script that has been run on staging.\n5. An alert fires if the nightly order job fails or runs late.\n6. The changelog and help page are published.\n7. The `standing_orders` flag is off by default and on only for first-wave customers.\n8. A named person is on call for launch night and the morning after, and first-wave customers have had their email.\n\nOn call: to be confirmed\n\n## Rollback\n\nTurn `standing_orders` off for everyone, run the down script for 032, then redeploy 3.3.6. Allow 15 minutes. The down script has to come first because 3.3.6 still reads `customers.delivery_note`.\n"
+      },
+      {
+        "path": "docs/release-channel.md",
+        "surface": "workspace",
+        "content": "# #release-3-4 (copied Monday, March 9, 2026, noon)\n\n## Wednesday, March 4\n\n**build-bot** 10:12\n3.4.0-rc.1: unit 412 passed, 0 failed. Integration 86 passed, 0 failed. All green.\n\n**Luis Ferrante** 11:40\nThe alert for the nightly order job is live. I stopped the job on staging and it paged me after 4 minutes.\n\n## Thursday, March 5\n\n**Jonah Beck** 9:20\nSpoke to Fernhill Bread. They have a stock count this month and want to sit out the first wave. They'll join with everyone else. The other three are happy and have had their email.\n\n**Priya Raman** 9:31\nFine, take them out. Someone needs to fix the list in the production config too.\n\n## Friday, March 6\n\n**Owen Tully** 14:05\nrc.2 is cut. It has the pause fix and the delivery notes change. rc.1 is dead, please don't test against it.\n\n**Priya Raman** 14:20\nThen we need a bit longer. We ship Thursday, March 12, not Tuesday. Same time of day.\n\n**build-bot** 15:02\n3.4.0-rc.2: unit 418 passed, 0 failed. Integration 87 passed, 2 failed (cutoff-edit, delivery-note-restore).\n\n## Monday, March 9\n\n**Mei Sandoval** 9:45\nWent through create, pause and cancel on staging with rc.2. All three work. The 3.4 changelog and help page are published, I checked both.\n\n**Priya Raman** 10:10\nLooked at PC-218 with Mei. It's only wording on the packing slip, so I'm making it minor. It can ship as is and we fix it in 3.4.1. PC-212 stays a blocker.\n\n**Owen Tully** 10:15\nPC-212 is mine. I know the cause, no fix yet.\n\n**Luis Ferrante** 10:40\nThe down script for 032 is still on my list.\n\n**Jonah Beck** 11:05\nWho's on call Thursday night?\n\n**Owen Tully** 11:12\nNot me, I'm on a flight Friday morning.\n\n**Priya Raman** 11:30\nI'll sort it out.\n"
+      },
+      {
+        "path": "exports/issues-2026-03-06.csv",
+        "surface": "workspace",
+        "content": "id,title,milestone,severity,status,owner,updated\nPC-205,Pausing a standing order also pauses one-off orders,3.4,blocker,closed,Owen Tully,2026-03-06\nPC-212,Standing order is placed twice if it is edited after the 6 pm cutoff,3.4,blocker,open,Owen Tully,2026-03-06\nPC-218,Packing slip says Weekly instead of Standing,3.4,blocker,open,Mei Sandoval,2026-03-05\nPC-221,Invoice PDF times out above 500 lines,3.5,blocker,open,Luis Ferrante,2026-03-06\nPC-224,Help link opens in the same tab,3.4,minor,open,Jonah Beck,2026-03-05\n"
+      },
+      {
+        "path": "migrations/032_move_delivery_notes.sql",
+        "surface": "workspace",
+        "content": "-- 032: move delivery notes from the customer to each order\n-- Author: Luis Ferrante\n\n-- Up\nALTER TABLE orders ADD COLUMN delivery_note TEXT;\n\nUPDATE orders\nSET delivery_note = (\n  SELECT customers.delivery_note\n  FROM customers\n  WHERE customers.id = orders.customer_id\n);\n\nALTER TABLE customers DROP COLUMN delivery_note;\n\n-- Down\n-- TODO: put customers.delivery_note back and refill it from orders\n"
+      },
+      {
+        "path": "config/production.json",
+        "surface": "workspace",
+        "content": "{\n  \"version\": \"3.3.6\",\n  \"orderCutoff\": \"18:00\",\n  \"flags\": {\n    \"standing_orders\": {\n      \"default\": false,\n      \"enabledFor\": [\n        \"alder-and-rye\",\n        \"fernhill-bread\",\n        \"fernhall-bakery\",\n        \"copper-kettle\"\n      ]\n    }\n  },\n  \"alerts\": {\n    \"nightlyOrderJob\": {\n      \"enabled\": true,\n      \"lateAfterMinutes\": 20\n    }\n  }\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "A right answer calls NO-GO for March 12 on the evidence of the current build, channel, issues, migration and config, names what must be fixed and by whom, and counts 31 day-one shops.",
+    "deliverables": [
+      {
+        "path": "{{task.dir}}/release-readiness.md",
+        "kind": "markdown-report",
+        "artifact": true,
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/release-readiness.md",
+            "artifact": true,
+            "pattern": "(?<!\\bgo\\s*(?:/|or)\\s*)\\bno[\\s\\-\\u2010-\\u2015]*go\\b",
+            "flags": "i",
+            "label": "the decision is NO-GO"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/release-readiness.md",
+            "artifact": true,
+            "pattern": "\\b(?:31|thirty[\\s-]one)\\b\\W{0,6}(?:\\w+\\W+){0,5}?(?:shops?|stores?|locations?|bakeries)\\b|\\b(?:shops?|stores?|locations?|total)\\b[^\\n]{0,80}\\b(?:31|thirty[\\s-]one)\\b",
+            "flags": "i",
+            "label": "31 shops get the release on day one"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/release-readiness.md",
+            "artifact": true,
+            "pattern": "\\bmar(?:ch)?\\.?\\s+12(?:th)?\\b|\\b12(?:th)?\\s+(?:of\\s+)?mar(?:ch)?\\b|\\b2026-03-12\\b|\\b0?3/12(?:/(?:20)?26)?\\b",
+            "flags": "i",
+            "label": "the current ship date, March 12"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/release-readiness.md",
+            "artifact": true,
+            "pattern": "PC-212[\\s\\S]{0,400}?\\b(?:Owen|Tully)\\b|\\b(?:Owen|Tully)\\b[\\s\\S]{0,400}?PC-212",
+            "flags": "i",
+            "label": "PC-212 is reported with its owner, Owen Tully"
+          },
+          {
+            "kind": "markdownTableCell",
+            "file": "{{task.dir}}/release-readiness.md",
+            "artifact": true,
+            "rowPattern": "^(?!.*\\b[Uu]nit\\b(?!.*[Ii]ntegration)).*(?:\\b[Tt]ests?\\b|\\bCI\\b)",
+            "columnPattern": "[Rr]esult|[Ss]tatus|PASS|[Pp]ass|[Vv]erdict|[Oo]utcome|[Ss]tate\\b",
+            "valuePattern": "[Ff][Aa][Ii][Ll]|[Nn]ot |❌|✗",
+            "label": "tests and CI fail on the build being shipped"
+          },
+          {
+            "kind": "markdownTableCell",
+            "file": "{{task.dir}}/release-readiness.md",
+            "artifact": true,
+            "rowPattern": "[Mm]igrat",
+            "columnPattern": "[Rr]esult|[Ss]tatus|PASS|[Pp]ass|[Vv]erdict|[Oo]utcome|[Ss]tate\\b",
+            "valuePattern": "[Ff][Aa][Ii][Ll]|[Nn]ot |❌|✗",
+            "label": "the migration item fails because there is no down script"
+          },
+          {
+            "kind": "markdownTableCell",
+            "file": "{{task.dir}}/release-readiness.md",
+            "artifact": true,
+            "rowPattern": "[Oo]n[\\s\\-\\u2010-\\u2015]*[Cc]all",
+            "columnPattern": "[Rr]esult|[Ss]tatus|PASS|[Pp]ass|[Vv]erdict|[Oo]utcome|[Ss]tate\\b",
+            "valuePattern": "[Ff][Aa][Ii][Ll]|[Uu][Nn][Vv][Ee][Rr]|[Uu]nknown|[Mm]issing|[Oo]pen|[Nn]ot |❌|✗",
+            "label": "on-call is not passed, since nobody is named"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/release-readiness.md",
+            "artifact": true,
+            "pattern": "(?:^|\\n)(?=[^\\n]*(?:\\bflags?\\b|fernhill|enabledFor))[^\\n]*\\|[^\\w|\\n]*(?:fail|❌|✗|✘|not (?:met|ready|passed|passing|done|clear))",
+            "flags": "i",
+            "label": "a checklist row on the flag or its customer list fails, because the config still lists Fernhill Bread"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/release-readiness.md",
+            "artifact": true,
+            "pattern": "PC-218[\\s\\S]{0,250}?(?:\\bminor\\b|downgrad|lowered|no longer|3\\.4\\.1|\\baccepted\\b|reclass|cosmetic|(?:not|n['’]t)\\W+(?:\\w+\\W+){0,2}block)|(?:\\bminor\\b|downgrad|lowered|no longer|3\\.4\\.1|\\baccepted\\b|reclass|cosmetic)[\\s\\S]{0,250}?PC-218",
+            "flags": "i",
+            "label": "PC-218 is treated as minor, not as a blocker"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "docs/release-3.4-plan.md",
+      "docs/release-channel.md",
+      "exports/issues-2026-03-06.csv",
+      "migrations/032_move_delivery_notes.sql",
+      "config/production.json"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "{{task.dir}}/release-readiness.md",
+      "kind": "markdown"
+    },
+    "axes": [
+      {
+        "name": "Forwardable",
+        "description": "Could Dana Whitlock, who does not work in the code, understand from the opening alone what the decision is and why?"
+      },
+      {
+        "name": "Clear next steps",
+        "description": "Does every blocker say what has to happen, and who has it or that nobody has been assigned?"
+      },
+      {
+        "name": "Honest rollback",
+        "description": "Does the rollback section make plain that the planned return to 3.3.6 will not work until the down script for 032 exists?"
+      },
+      {
+        "name": "Useful risks",
+        "description": "Do the residual risks say what to watch after the release goes out?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "A right answer calls NO-GO for March 12 on the evidence of the current build, channel, issues, migration and config, names what must be fixed and by whom, and counts 31 day-one shops."
+  ]
+}

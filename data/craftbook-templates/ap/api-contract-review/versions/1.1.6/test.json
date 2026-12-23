@@ -1,0 +1,163 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Review the 1.4 rental API before it ships",
+  "objective": "A right answer asks for changes, catches the three breaks against 1.3 and the faults in the two new endpoints, dates the earliest field removal April 12, 2027, and reports the extension limit as undecided.",
+  "tags": [
+    "corpus"
+  ],
+  "prompt": "We're about to ship 1.4 of our tool rental API and two partners are already live on 1.3. Can you review openapi-1.4.yaml against openapi-1.3.yaml and our docs/api-conventions.md, and tell me whether it's OK to release? Dana's email about the release is in docs/release-email.txt. I want each problem with the corrected YAML so I can hand it to the developers, plus the earliest date we could drop any old field we have to keep around; please don't edit the specs themselves.",
+  "setup": {
+    "projectName": "Review the 1.4 rental API before it ships",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "openapi-1.3.yaml",
+        "surface": "workspace",
+        "content": "# LIVE since August 2026\nopenapi: 3.0.3\ninfo: { title: Fernhill Tool Rental API, version: 1.3.0 }\nservers: [{ url: 'https://api.example.com/v1' }]\nsecurity: [{ bearerAuth: [] }]\npaths:\n  /tools:\n    get:\n      operationId: listTools\n      parameters:\n        - { name: cursor, in: query, schema: { type: string } }\n        - { name: limit, in: query, schema: { type: integer, maximum: 100, default: 25 } }\n      responses:\n        '200':\n          description: One page of tools\n          content: { application/json: { schema: { $ref: '#/components/schemas/ToolPage' } } }\n  /rentals:\n    post:\n      operationId: createRental\n      parameters:\n        - { name: Idempotency-Key, in: header, required: true, schema: { type: string } }\n      requestBody:\n        required: true\n        content: { application/json: { schema: { $ref: '#/components/schemas/RentalRequest' } } }\n      responses:\n        '201':\n          description: Rental created\n          content: { application/json: { schema: { $ref: '#/components/schemas/Rental' } } }\ncomponents:\n  securitySchemes:\n    bearerAuth: { type: http, scheme: bearer }\n  schemas:\n    Tool:\n      type: object\n      required: [id, name]\n      properties:\n        id: { type: string }\n        name: { type: string }\n    ToolPage:\n      type: object\n      required: [items, nextCursor]\n      properties:\n        items: { type: array, items: { $ref: '#/components/schemas/Tool' } }\n        nextCursor: { type: string, nullable: true }\n    RentalRequest:\n      type: object\n      required: [toolId, customerId]\n      properties:\n        toolId: { type: string }\n        customerId: { type: string }\n        note: { type: string, maxLength: 200 }\n    Rental:\n      type: object\n      required: [id, toolId, dueAt, depositCents]\n      properties:\n        id: { type: string }\n        toolId: { type: string }\n        dueAt: { type: string, format: date-time }\n        depositCents: { type: integer }\n"
+      },
+      {
+        "path": "openapi-1.4.yaml",
+        "surface": "workspace",
+        "content": "# DRAFT for release\nopenapi: 3.0.3\ninfo: { title: Fernhill Tool Rental API, version: 1.4.0 }\nservers: [{ url: 'https://api.example.com/v1' }]\nsecurity: [{ bearerAuth: [] }]\npaths:\n  /tools:\n    get:\n      operationId: listTools\n      parameters:\n        - { name: cursor, in: query, schema: { type: string } }\n        - { name: limit, in: query, schema: { type: integer, maximum: 100, default: 25 } }\n      responses:\n        '200':\n          description: One page of tools\n          content: { application/json: { schema: { $ref: '#/components/schemas/ToolPage' } } }\n  /tools/{toolId}/reservations:\n    get:\n      operationId: listReservations\n      parameters:\n        - { name: toolId, in: path, required: true, schema: { type: string } }\n        - { name: page, in: query, schema: { type: integer, default: 1 } }\n        - { name: pageSize, in: query, schema: { type: integer, default: 25 } }\n      responses:\n        '200':\n          description: Reservations\n          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Reservation' } } } }\n  /rentals:\n    post:\n      operationId: createRental\n      parameters:\n        - { name: Idempotency-Key, in: header, required: true, schema: { type: string } }\n      requestBody:\n        required: true\n        content: { application/json: { schema: { $ref: '#/components/schemas/RentalRequest' } } }\n      responses:\n        '201':\n          description: Rental created\n          content: { application/json: { schema: { $ref: '#/components/schemas/Rental' } } }\n  /rentals/{rentalId}/extensions:\n    post:\n      operationId: createExtension\n      parameters:\n        - { name: rentalId, in: path, required: true, schema: { type: string } }\n      requestBody:\n        required: true\n        content: { application/json: { schema: { $ref: '#/components/schemas/ExtensionRequest' } } }\n      responses:\n        '200':\n          description: Extension created\n          content: { application/json: { schema: { $ref: '#/components/schemas/Extension' } } }\n        '409':\n          description: Tool is reserved by someone else\n          content: { application/json: { schema: { type: object, properties: { message: { type: string } } } } }\ncomponents:\n  securitySchemes:\n    bearerAuth: { type: http, scheme: bearer }\n  schemas:\n    Tool:\n      type: object\n      required: [id, name]\n      properties:\n        id: { type: string }\n        name: { type: string }\n        serialNumber: { type: string }\n    ToolPage:\n      type: object\n      required: [items, nextCursor]\n      properties:\n        items: { type: array, items: { $ref: '#/components/schemas/Tool' } }\n        nextCursor: { type: string, nullable: true }\n    Reservation:\n      type: object\n      required: [id, startsAt]\n      properties:\n        id: { type: string }\n        startsAt: { type: string, format: date-time }\n    RentalRequest:\n      type: object\n      required: [toolId, customerId, branchId]\n      properties:\n        toolId: { type: string }\n        customerId: { type: string }\n        branchId: { type: string }\n        note: { type: string, maxLength: 500 }\n    Rental:\n      type: object\n      required: [id, toolId, returnBy, depositCents]\n      properties:\n        id: { type: string }\n        toolId: { type: string }\n        returnBy: { type: string, format: date-time }\n        depositCents: { type: string }\n    ExtensionRequest:\n      type: object\n      required: [extraDays]\n      properties:\n        extraDays: { type: integer, minimum: 1 }\n    Extension:\n      type: object\n      required: [id, rentalId, extraDays]\n      properties:\n        id: { type: string }\n        rentalId: { type: string }\n        extraDays: { type: integer }\n    Error:\n      type: object\n      required: [code, message]\n      properties:\n        code: { type: string }\n        message: { type: string }\n"
+      },
+      {
+        "path": "docs/api-conventions.md",
+        "surface": "workspace",
+        "content": "# API conventions\n\nLast edited June 2026\n\n- Minor releases (1.3 to 1.4) must not break a live client. A draft that does is sent back with \"Request changes\", never approved with conditions.\n- Renaming or removing a response field: keep the old field, mark it `deprecated: true`, and ship the new one next to it. The old field stays for 60 days after the release date and can go on day 60.\n- New inputs on a live operation are optional and have a documented default.\n- Every POST that creates something returns 201 and requires an `Idempotency-Key` header.\n- Every list takes `cursor` and `limit` and returns `items` and `nextCursor`.\n- Every error body is the shared `Error` schema (`code`, `message`).\n- Adding an optional response field or loosening a limit is fine in a minor release.\n"
+      },
+      {
+        "path": "docs/release-email.txt",
+        "surface": "workspace",
+        "content": "From: Dana Whitlock <dana@example.com>\nTo: Platform team <platform@example.com>\nDate: Tue, December 15, 2026\nSubject: 1.4 release\n\nHi all,\n\n1.4 goes out on January 12, 2027. The roadmap still says January 5, ignore that.\n\nThe partner agreement we signed in November gives partners 90 days on deprecated fields, counted from the release date, so an old field can go on day 90. That replaces the number on the conventions page, which I haven't had time to edit.\n\nLarkfield adds up depositCents every night for their books, and both partners show dueAt to customers.\n\nIf a rental comes in without a branch we use the customer's home branch, same as today.\n\nExtensions: extraDays needs an upper limit before partners see it. I've asked Ops for the number twice and still don't have one. The desk staff tell people 14 but nobody has approved that, so whoever reviews this, please list it as open.\n\nDana\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "A right answer asks for changes, catches the three breaks against 1.3 and the faults in the two new endpoints, dates the earliest field removal April 12, 2027, and reports the extension limit as undecided.",
+    "deliverables": [
+      {
+        "path": "{{task.dir}}/api-review.md",
+        "artifact": true,
+        "kind": "markdown-report",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/api-review.md",
+            "artifact": true,
+            "pattern": "\\brequest(?:s|ed|ing)?[\\s-]+changes\\b|\\bchanges[\\s-]+(?:are[\\s-]+)?request(?:ed)?\\b",
+            "flags": "i",
+            "label": "the verdict is Request changes"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/api-review.md",
+            "artifact": true,
+            "pattern": "dueAt[\\s\\S]{0,600}returnBy|returnBy[\\s\\S]{0,600}dueAt",
+            "flags": "i",
+            "label": "reports that Rental.dueAt became returnBy"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/api-review.md",
+            "artifact": true,
+            "pattern": "depositCents[\\s\\S]{0,250}\\b(?:integers?|int(?:32|64)?|numbers?|numeric)\\b|\\b(?:integers?|int(?:32|64)?|numbers?|numeric)\\b[\\s\\S]{0,250}depositCents",
+            "flags": "i",
+            "label": "says depositCents must be an integer again"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/api-review.md",
+            "artifact": true,
+            "pattern": "branchId[\\s\\S]{0,600}\\b(?:required?|requires|optional|mandatory)\\b|\\b(?:required?|requires|optional|mandatory)\\b[\\s\\S]{0,600}branchId",
+            "flags": "i",
+            "label": "reports the new required input branchId"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/api-review.md",
+            "artifact": true,
+            "pattern": "exten(?:d|sion)[\\s\\S]{0,900}\\b201\\b|\\b201\\b[\\s\\S]{0,900}exten(?:d|sion)",
+            "flags": "i",
+            "label": "says creating an extension should return 201"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/api-review.md",
+            "artifact": true,
+            "pattern": "exten(?:d|sion)[\\s\\S]{0,900}idempoten|idempoten[\\s\\S]{0,900}exten(?:d|sion)",
+            "flags": "i",
+            "label": "says creating an extension needs an Idempotency-Key"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/api-review.md",
+            "artifact": true,
+            "pattern": "reservations?[\\s\\S]{0,900}cursor|cursor[\\s\\S]{0,900}reservations?",
+            "flags": "i",
+            "label": "says the reservations list should use cursor paging"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/api-review.md",
+            "artifact": true,
+            "pattern": "\\bApr(?:il|\\.)?\\s+12(?:th)?\\b|\\b12(?:th)?\\s+(?:of\\s+)?Apr(?:il)?\\b|\\b2027[-/]0?4[-/]12\\b|\\b0?4/12/(?:20)?27\\b",
+            "flags": "i",
+            "label": "earliest removal date is April 12, 2027"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/api-review.md",
+            "artifact": true,
+            "pattern": "extraDays[\\s\\S]{0,500}(?:\\bopen\\b|undecided|unknown|unconfirmed|unapproved|unresolved|unsettled|outstanding|pending|waiting|\\bTB[DC]\\b|to be (?:confirmed|decided|agreed|set)|confirm|not yet|not (?:been )?(?:approved|agreed|decided|set|settled|supplied|provided)|nobody|no one|still (?:needs?|missing|owes?)|no (?:agreed|approved|official|number|figure)|(?:until|once|when|ask|from) Ops)|(?:\\bopen\\b|undecided|unknown|unconfirmed|unapproved|unresolved|unsettled|outstanding|pending|waiting|\\bTB[DC]\\b|to be (?:confirmed|decided|agreed|set)|confirm|not yet|not (?:been )?(?:approved|agreed|decided|set|settled|supplied|provided)|nobody|no one|still (?:needs?|missing|owes?)|no (?:agreed|approved|official|number|figure)|(?:until|once|when|ask|from) Ops)[\\s\\S]{0,500}extraDays",
+            "flags": "i",
+            "label": "reports the extraDays upper limit as still undecided"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "openapi-1.3.yaml",
+      "openapi-1.4.yaml",
+      "docs/api-conventions.md",
+      "docs/release-email.txt"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "{{task.dir}}/api-review.md",
+      "kind": "markdown"
+    },
+    "axes": [
+      {
+        "name": "Ready to hand over",
+        "description": "Could a developer paste each corrected YAML snippet into the 1.4 draft without having to work out what was meant?"
+      },
+      {
+        "name": "Partner impact",
+        "description": "Does each breaking change say what would go wrong for the partners already live on 1.3?"
+      },
+      {
+        "name": "No false alarms",
+        "description": "Does the report treat the optional serialNumber field and the longer note limit as safe, not as breaking changes?"
+      },
+      {
+        "name": "Shared error body",
+        "description": "Does the report point out that the 409 on extensions should use the shared Error schema?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "A right answer asks for changes, catches the three breaks against 1.3 and the faults in the two new endpoints, dates the earliest field removal April 12, 2027, and reports the extension limit as undecided."
+  ]
+}

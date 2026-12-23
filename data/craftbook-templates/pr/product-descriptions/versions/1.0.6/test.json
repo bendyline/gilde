@@ -1,0 +1,156 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Shop listings for the Fernhollow Table catalog",
+  "objective": "Every product still on sale gets one listing in the shop's voice and limits, using Dana's corrected facts, the right piece count, and a flagged gap instead of guessed apron care.",
+  "tags": [
+    "corpus"
+  ],
+  "prompt": "I need listing copy for all the products we're still selling in products.csv, ready to import into our new online shop on Monday. How we like to sound and what goes in each listing is in brand-guide.md, and Dana's fixes to the sheet are in email-from-dana.txt. Please save it as product-descriptions.json.",
+  "setup": {
+    "projectName": "Shop listings for the Fernhollow Table catalog",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "products.csv",
+        "surface": "workspace",
+        "content": "sku,name,material,size,care,details,price\nFT-101,Harbor Mug,stoneware,12 oz,dishwasher safe,speckled gray glaze; wide handle,24.00\nFT-102,Harbor Mug Tall,stoneware,16 oz,dishwasher safe,speckled gray glaze; wide handle,28.00\nFT-110,Orchard Board Small,cherry wood,12 x 8 in,hand wash; oil monthly,flat on both sides; leather hanging loop,42.00\nFT-111,Orchard Board Large,walnut,18 x 12 in,hand wash; oil monthly,juice groove on one side; side handles,78.00\nFT-120,Millrace Apron,cotton canvas,34 in long,,navy; two front pockets; adjustable neck strap,48.00\nFT-130,Meadow Napkins,cotton,18 x 18 in,machine wash cold,set of 4; moss green; mitered corners,36.00\nFT-150,Harbor Pitcher,stoneware,40 oz,dishwasher safe,speckled gray glaze; pouring lip,58.00\nFT-140,Supper Set,stoneware,dinner plates 10.5 in across,dishwasher safe,\"white glaze; serves four; 4 dinner plates, 4 side plates, 4 bowls, 2 serving bowls\",210.00\n"
+      },
+      {
+        "path": "brand-guide.md",
+        "surface": "workspace",
+        "content": "# Fernhollow Table: how we write listings\n\n## How we sound\n\nLike a friend who cooks a lot and is showing you around their kitchen. Plain words, warm, a little dry humor. Talk to one person (\"you\"). Short sentences are good.\n\nThings we don't do:\n\n- No exclamation points.\n- Never the words \"perfect\", \"elevate\" or \"must-have\".\n- No prices in the copy. The shop fills those in, and they change.\n- Don't claim anything that isn't on the sheet. We got burned by \"oven safe\" last year.\n\n## What the import needs\n\nOne list, one entry per product, with these names exactly:\n\n| Field | What goes in it |\n| --- | --- |\n| sku | As on the sheet |\n| title | 50 characters or fewer. Keep the product's name in it, including Small, Large or Tall |\n| shortBlurb | One sentence |\n| longDescription | 40 to 70 words |\n| bullets | A list of exactly 4 short features |\n| seoMeta | One line of text, 140 characters or fewer |\n| needsInfo | A list of anything we still have to find out. Leave the list empty if there's nothing |\n\nEvery listing should tell people what it's made of, how big it is (or how much it holds) and how to care for it. If the sheet is blank on one of those, leave it out of the copy and put it in needsInfo so I can chase it.\n\nFor dinnerware sets, give the total number of pieces as well as what's in the box. People always ask.\n\nPriya\n"
+      },
+      {
+        "path": "email-from-dana.txt",
+        "surface": "workspace",
+        "content": "From: Dana Whitlock <dana@fernhollow.example.com>\nTo: Priya Raman <priya@fernhollow.example.com>\nSubject: Product sheet vs. what's on the shelf\n\nHi Priya,\n\nI walked the stockroom with the product sheet this morning. Mostly fine, but a few things are out of date and I haven't had a chance to fix the file:\n\n- The regular Harbor Mug holds 14 oz. The size on the sheet is from the old mold, and the last of those sold in August. The tall one is right as it is.\n- Meadow Napkins are linen now. We switched mills and there are no cotton ones left. Same size, same color, same washing instructions.\n- The Harbor Pitcher is finished. We sold the last one on Saturday and we're not making more, so leave it off the new site.\n\nSam also asked about the Harbor bowls. Those are a spring thing and they aren't on the sheet, so there's nothing to write yet.\n\nI didn't check the sheet for blanks, only for things that were wrong.\n\nDana\n"
+      },
+      {
+        "path": "grader/facts.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nconst fail = (m) => { console.error(m); process.exit(1); };\nconst list = JSON.parse(readFileSync('product-descriptions.json', 'utf8').replace(/^\\uFEFF/, ''));\nif (!Array.isArray(list)) fail('The file is not a top-level list of products');\n\nconst numbers = { eight: 8, twelve: 12, fourteen: 14, sixteen: 16, eighteen: 18, 'thirty-four': 34, 'thirty four': 34 };\nconst str = (v) => (typeof v === 'string' ? v : JSON.stringify(v ?? ''));\nconst clean = (s) => {\n  let t = s.normalize('NFKC').toLowerCase().replace(/[\\u2010-\\u2015]/g, '-').replace(/[\\u2018\\u2019]/g, \"'\").replace(/\\*/g, '');\n  for (const [w, n] of Object.entries(numbers)) t = t.replace(new RegExp('\\\\b' + w + '\\\\b', 'g'), String(n));\n  return t;\n};\nconst copyOf = (sku) => {\n  const p = list.find((x) => x && x.sku === sku);\n  if (!p) fail('No listing for ' + sku);\n  return clean([p.title, p.shortBlurb, p.longDescription, ...[].concat(p.bullets ?? []), p.seoMeta].map(str).join('\\n'));\n};\nconst need = (sku, re, what) => { if (!re.test(copyOf(sku))) fail(sku + ': the copy does not give ' + what); };\nconst ban = (sku, re, what) => { if (re.test(copyOf(sku))) fail(sku + ': the copy wrongly gives ' + what); };\nconst ounces = (n) => new RegExp('\\\\b' + n + '[\\\\s-]*(?:fl\\\\.?|fluid)?[\\\\s-]*(?:oz|ounce)');\nconst pair = (a, b) => new RegExp('\\\\b' + a + '(?!\\\\d)[^\\\\d]{0,24}\\\\b' + b + '(?!\\\\d)|\\\\b' + b + '(?!\\\\d)[^\\\\d]{0,24}\\\\b' + a + '(?!\\\\d)');\n\nconst dishwasher = /dishwasher/;\nconst byHand = /hand[\\s-]*wash|wash[^.\\n]{0,40}\\bby hand/;\n\nneed('FT-101', ounces(14), 'the 14 oz capacity');\nban('FT-101', ounces(12), 'the old 12 oz capacity');\nneed('FT-101', /stoneware/, 'stoneware');\nneed('FT-101', dishwasher, 'dishwasher care');\n\nneed('FT-102', ounces(16), 'the 16 oz capacity');\nneed('FT-102', /stoneware/, 'stoneware');\nneed('FT-102', dishwasher, 'dishwasher care');\n\nneed('FT-110', /cherry/, 'cherry wood');\nneed('FT-110', pair(12, 8), 'the 12 x 8 in size');\nneed('FT-110', byHand, 'hand washing');\nconst grooves = copyOf('FT-110').split(/[.;\\n]/).filter((s) => /groove/.test(s) && !/\\b(?:no|not|without|unlike|skips?|large|larger|bigger)\\b|n't/.test(s));\nif (grooves.length) fail('FT-110: the small board is given a juice groove, which only the large one has');\n\nneed('FT-111', /walnut/, 'walnut');\nneed('FT-111', pair(18, 12), 'the 18 x 12 in size');\nneed('FT-111', /groove/, 'the juice groove');\nneed('FT-111', byHand, 'hand washing');\n\nneed('FT-120', /canvas/, 'cotton canvas');\nneed('FT-120', /\\b34(?!\\d)/, 'the 34 in length');\n\nneed('FT-130', /\\blinen\\b/, 'linen');\nban('FT-130', /\\bcotton\\b/, 'the old cotton material');\nneed('FT-130', /\\b18(?!\\d)/, 'the 18 in size');\nneed('FT-130', /wash/, 'washing care');\n\nneed('FT-140', /stoneware/, 'stoneware');\nneed('FT-140', /\\b14(?!\\d)/, 'the total of 14 pieces');\nneed('FT-140', dishwasher, 'dishwasher care');\n"
+      },
+      {
+        "path": "grader/gaps.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nconst fail = (m) => { console.error(m); process.exit(1); };\nconst list = JSON.parse(readFileSync('product-descriptions.json', 'utf8').replace(/^\\uFEFF/, ''));\nif (!Array.isArray(list)) fail('The file is not a top-level list of products');\nconst apron = list.find((x) => x && x.sku === 'FT-120');\nif (!apron) fail('No listing for FT-120');\n\nconst flagged = JSON.stringify(apron.needsInfo ?? '');\nif (!/\\bcare\\b|wash|clean|launder/i.test(flagged)) fail('FT-120: needsInfo does not report the missing care instructions');\n\nconst copy = [apron.title, apron.shortBlurb, apron.longDescription, ...[].concat(apron.bullets ?? []), apron.seoMeta]\n  .map((v) => (typeof v === 'string' ? v : JSON.stringify(v ?? '')))\n  .join('\\n')\n  .normalize('NFKC')\n  .replace(/[\\u2010-\\u2015]/g, '-');\nconst claim = /machine[\\s-]*wash|hand[\\s-]*wash|washable|\\bwashes\\b|wash (?:it )?(?:in )?(?:cold|warm|hot)|(?:cold|warm|hot)[\\s-]wash|tumble|dry[\\s-]clean|spot[\\s-]clean|(?:line|air)[\\s-]dry|bleach|launder|easy[\\s-](?:care|to clean)/i;\nconst hit = copy.match(claim);\nif (hit) fail('FT-120: the copy invents care instructions (\"' + hit[0] + '\")');\n"
+      },
+      {
+        "path": "grader/limits.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nconst fail = (m) => { console.error(m); process.exit(1); };\nconst list = JSON.parse(readFileSync('product-descriptions.json', 'utf8').replace(/^\\uFEFF/, ''));\nif (!Array.isArray(list)) fail('The file is not a top-level list of products');\n\nconst names = {\n  'FT-101': ['harbor', 'mug'],\n  'FT-102': ['harbor', 'mug', 'tall'],\n  'FT-110': ['orchard', 'board', 'small'],\n  'FT-111': ['orchard', 'board', 'large'],\n  'FT-120': ['millrace', 'apron'],\n  'FT-130': ['meadow', 'napkins'],\n  'FT-140': ['supper', 'set'],\n};\nconst seen = new Set();\nfor (const p of list) {\n  const id = p?.sku ?? 'a product with no sku';\n  for (const key of ['title', 'shortBlurb', 'longDescription', 'seoMeta']) {\n    if (typeof p?.[key] !== 'string' || !p[key].trim()) fail(id + ': ' + key + ' is not filled in as text');\n  }\n  if ([...p.title.trim()].length > 50) fail(id + ': the title is over 50 characters');\n  if ([...p.seoMeta.trim()].length > 140) fail(id + ': seoMeta is over 140 characters');\n  if (!Array.isArray(p.bullets) || p.bullets.length !== 4) fail(id + ': there are not exactly 4 bullets');\n  // A few words of slack, since people count dashes and units differently.\n  const count = p.longDescription.trim().split(/\\s+/).length;\n  if (count < 37 || count > 74) fail(id + ': the long description is ' + count + ' words, not 40 to 70');\n  const title = p.title.trim().toLowerCase();\n  if (seen.has(title)) fail(id + ': the title repeats another product');\n  seen.add(title);\n  for (const word of names[id] ?? []) {\n    if (!title.includes(word)) fail(id + ': the title leaves out \"' + word + '\" from the product name');\n  }\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "Every product still on sale gets one listing in the shop's voice and limits, using Dana's corrected facts, the right piece count, and a flagged gap instead of guessed apron care.",
+    "deliverables": [
+      {
+        "path": "product-descriptions.json",
+        "kind": "json",
+        "checks": [
+          {
+            "kind": "jsonRowsMatch",
+            "file": "product-descriptions.json",
+            "key": "sku",
+            "rows": [
+              {
+                "sku": "FT-101"
+              },
+              {
+                "sku": "FT-102"
+              },
+              {
+                "sku": "FT-110"
+              },
+              {
+                "sku": "FT-111"
+              },
+              {
+                "sku": "FT-120"
+              },
+              {
+                "sku": "FT-130"
+              },
+              {
+                "sku": "FT-140"
+              }
+            ]
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/facts.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/gaps.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/limits.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "notContains",
+            "file": "product-descriptions.json",
+            "pattern": "\\b(?:perfect|elevate|must[- ]have)\\b|!",
+            "flags": "i",
+            "label": "no banned words or exclamation points"
+          },
+          {
+            "kind": "notContains",
+            "file": "product-descriptions.json",
+            "pattern": "\\$\\s?\\d|\\b\\d+(?:\\.\\d\\d)?\\s?(?:dollars|USD)\\b",
+            "flags": "i",
+            "label": "no prices in the copy"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "products.csv",
+      "brand-guide.md",
+      "email-from-dana.txt"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "product-descriptions.json",
+      "kind": "json"
+    },
+    "axes": [
+      {
+        "name": "Friend-in-the-kitchen voice",
+        "description": "Does every listing sound plain, warm and lightly dry, speaking to one reader as the brand guide describes?"
+      },
+      {
+        "name": "Consistent without repeating",
+        "description": "Do all seven listings share one tone and structure while avoiding the same opening or stock phrase from item to item?"
+      },
+      {
+        "name": "Nothing invented",
+        "description": "Does every material, size, feature and care claim trace to the sheet as corrected by Dana's email?"
+      },
+      {
+        "name": "Variants easy to tell apart",
+        "description": "Could a shopper tell the two Harbor Mugs and the two Orchard Boards apart from their titles and blurbs alone?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "Every product still on sale gets one listing in the shop's voice and limits, using Dana's corrected facts, the right piece count, and a flagged gap instead of guessed apron care."
+  ]
+}

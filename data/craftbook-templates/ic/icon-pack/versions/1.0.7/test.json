@@ -1,0 +1,137 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Tool library app icons",
+  "objective": "A right answer delivers exactly the nine icons on the updated list, all drawn with the final stroke settings, and a preview page that shows each one at the current sizes with a matching spec.",
+  "tags": [
+    "media"
+  ],
+  "prompt": "I need the icon set for the Marrow Street Tool Library app: one SVG per icon, plus a page where I can look at them all together before Devin drops them into the app. The list is in design/icon-list.csv, our style notes are in design/style-notes.md, and design/email-thread.txt has what we've changed since then. I'm showing the page at Thursday's volunteer meeting so people can tell me if any of the icons are confusing.",
+  "setup": {
+    "projectName": "Tool library app icons",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "design/icon-list.csv",
+        "surface": "workspace",
+        "content": "file_name,label,where_it_shows,what_it_means\nsearch,Search,top bar,Look up a tool by name\nreserve,Reserve,tool page,Book a tool for a future date (calendar)\ncheck-out,Check out,front desk,A tool leaves the library with a member\ncheck-in,Check in,front desk,A tool comes back to the library\nrenew,Renew,my loans,Keep a tool for another week\nlate-fee,Late fee,my loans,Money owed on an overdue tool\nrepair,Repair,tool page,Tool is on the bench being fixed (wrench)\nmember-card,Member card,account,The card a member shows at the desk\nbranch,Branch,nav bar,Where to collect a tool (map pin)\n"
+      },
+      {
+        "path": "design/style-notes.md",
+        "surface": "workspace",
+        "content": "# Icon style notes\n\nPriya Lindqvist, March 2, 2026\n\n- Grid: 24 x 24, so viewBox \"0 0 24 24\" on every file\n- Keep about 2 units clear on every side\n- Outline style, no solid shapes. A tiny dot can be solid if it has to be.\n- Stroke: 2\n- Color: our green, #1F5C3F\n- Round caps and round joins on every icon\n- Corner radius 2 on boxes and cards\n- Shown at 24px in the nav bar and 16px in the loan list\n- File names come from the file_name column in icon-list.csv\n\nPlain and friendly. Half our members are using this on an old phone in a garage.\n"
+      },
+      {
+        "path": "design/email-thread.txt",
+        "surface": "workspace",
+        "content": "From: Devin Okafor <devin@example.com>\nTo: Priya Lindqvist <priya@example.com>\nDate: Mon, March 16, 2026 6:12 PM\nSubject: icons\n\nHi Priya,\n\nTried a couple of rough icons in the app. Stroke 2 looks like it was drawn with a marker. Could we go to 1.75?\n\nTwo things from my side:\n\n- Dark mode is in now, so a fixed green disappears on the dark background. Please have the icons use currentColor and I'll set the color in the app.\n- The app strips style tags and style attributes out of SVGs. Stroke width, caps, joins and so on need to be ordinary attributes in the file.\n\nAlso, the app makes a button for every SVG it finds in the assets folder, so please don't leave spares in there.\n\nDevin\n\n---\n\nFrom: Priya Lindqvist <priya@example.com>\nTo: Devin Okafor <devin@example.com>\nDate: Wed, March 18, 2026 9:40 AM\nSubject: Re: icons\n\nHi Devin,\n\nI printed 1.75 and 1.5 side by side and 1.5 is the one. Let's use 1.5 everywhere. currentColor is fine with me, and so is the rest of your list.\n\nChanges after last night's board meeting:\n\n- The board voted to end late fees, so we don't need that icon any more.\n- We only have one building, and \"branch\" confused people. It's now \"Pickup point\", file name pickup-point. Still a map pin.\n- We need one more: \"Waitlist\", file name waitlist, for when somebody else has the tool and you're in line for it. An hourglass is fine, or whatever reads best.\n\nCheck out and check in sit right next to each other at the front desk, so please make sure nobody can mix them up.\n\nPriya\n\n---\n\nFrom: Devin Okafor <devin@example.com>\nTo: Priya Lindqvist <priya@example.com>\nDate: Wed, March 18, 2026 12:05 PM\nSubject: Re: Re: icons\n\nAll good. One last change: the nav bar got taller, so icons show at 32px there now instead of 24. The loan list is still 16px. The grid stays 24 x 24, the app just scales them up.\n\nDevin\n"
+      },
+      {
+        "path": "grader/check-icons.mjs",
+        "surface": "harness",
+        "content": "import { existsSync, readFileSync, readdirSync } from 'node:fs';\n\nconst names = ['search', 'reserve', 'check-out', 'check-in', 'renew', 'repair', 'member-card', 'pickup-point', 'waitlist'];\nconst bad = [];\nconst files = existsSync('assets') ? readdirSync('assets').filter((f) => /\\.svg$/i.test(f)) : [];\nfor (const n of names) if (!files.includes(n + '.svg')) bad.push(`assets/${n}.svg is missing`);\nfor (const f of files) if (!names.includes(f.replace(/\\.svg$/, ''))) bad.push(`assets/${f} is not on the final list`);\n\nconst SHAPES = ['path', 'line', 'polyline', 'polygon', 'rect', 'circle', 'ellipse'];\nconst HIDDEN = ['defs', 'mask', 'clipPath'];\nconst seen = new Map();\n\nfor (const n of names) {\n  if (!files.includes(n + '.svg')) continue;\n  const fail = (m) => bad.push(`${n}.svg: ${m}`);\n  const src = readFileSync(`assets/${n}.svg`, 'utf8').replace(/<!--[\\s\\S]*?-->/g, '');\n  const tags = src.matchAll(/<(\\/?)([A-Za-z][\\w:-]*)((?:\\s+[\\w:-]+\\s*=\\s*(?:\"[^\"]*\"|'[^']*'))*)\\s*(\\/?)>/g);\n  const stack = [{ style: {}, hidden: false }];\n  let root = false;\n  let stroked = 0;\n  let drawing = '';\n  for (const [, close, tag, rawAttrs, selfClose] of tags) {\n    if (close) {\n      if (stack.length > 1) stack.pop();\n      continue;\n    }\n    const attrs = {};\n    for (const a of rawAttrs.matchAll(/([\\w:-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')/g)) attrs[a[1]] = (a[2] ?? a[3]).trim();\n    const parent = stack[stack.length - 1];\n    const style = { ...parent.style };\n    for (const k of ['stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'fill']) if (attrs[k]) style[k] = attrs[k];\n    const hidden = parent.hidden || HIDDEN.includes(tag);\n    if (tag === 'svg' && !root) {\n      root = true;\n      const box = (attrs.viewBox ?? '').split(/[\\s,]+/).map(Number).join(' ');\n      if (box !== '0 0 24 24') fail(`viewBox is \"${attrs.viewBox ?? ''}\", expected \"0 0 24 24\"`);\n    } else if (!['title', 'desc'].includes(tag)) {\n      drawing += tag + rawAttrs.replace(/\\s+/g, ' ');\n    }\n    if (SHAPES.includes(tag) && !hidden) {\n      const stroke = (style.stroke ?? 'none').toLowerCase();\n      const fill = (style.fill ?? 'black').toLowerCase();\n      if (stroke !== 'none') {\n        stroked++;\n        if (stroke !== 'currentcolor') fail(`stroke color is ${style.stroke}, expected currentColor`);\n        if (parseFloat(style['stroke-width'] ?? '1') !== 1.5) fail(`stroke width is ${style['stroke-width'] ?? 'not set'}, expected 1.5`);\n        if (['path', 'line', 'polyline'].includes(tag) && style['stroke-linecap'] !== 'round') fail('line caps are not round');\n        if (['path', 'polyline', 'polygon'].includes(tag) && style['stroke-linejoin'] !== 'round') fail('line joins are not round');\n      }\n      if (tag !== 'line' && !['none', 'transparent', 'currentcolor'].includes(fill)) fail(`a ${tag} is filled with ${fill}`);\n    }\n    if (!selfClose) stack.push({ style, hidden });\n  }\n  if (!root) fail('no svg element found');\n  if (!stroked) fail('nothing is drawn as an outline');\n  if (seen.has(drawing)) fail(`same drawing as ${seen.get(drawing)}.svg`);\n  seen.set(drawing, n);\n}\n\nif (bad.length) {\n  console.error([...new Set(bad)].join('\\n'));\n  process.exit(1);\n}\n"
+      },
+      {
+        "path": "grader/check-sheet.mjs",
+        "surface": "harness",
+        "content": "import { existsSync, readFileSync } from 'node:fs';\n\nconst names = ['search', 'reserve', 'check-out', 'check-in', 'renew', 'repair', 'member-card', 'pickup-point', 'waitlist'];\nconst bad = [];\nif (!existsSync('index.html')) {\n  console.error('index.html is missing');\n  process.exit(1);\n}\nconst html = readFileSync('index.html', 'utf8').replace(/<!--[\\s\\S]*?-->/g, '');\n// A page may list the files directly or build its rows from an array of names.\nfor (const n of names) {\n  if (!new RegExp(`(?<![\\\\w-])${n}(?![\\\\w-])`).test(html)) bad.push(`index.html does not show ${n}`);\n}\nfor (const old of ['late-fee', 'branch']) {\n  if (html.includes(`assets/${old}.svg`)) bad.push(`index.html still shows ${old}, which is no longer on the list`);\n}\nif (bad.length) {\n  console.error(bad.join('\\n'));\n  process.exit(1);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "A right answer delivers exactly the nine icons on the updated list, all drawn with the final stroke settings, and a preview page that shows each one at the current sizes with a matching spec.",
+    "deliverables": [
+      {
+        "path": "assets",
+        "kind": "image-set",
+        "checks": [
+          {
+            "kind": "fileCount",
+            "ext": [
+              "svg"
+            ],
+            "min": 9,
+            "dir": "assets"
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-icons.mjs",
+            "timeoutMs": 30000
+          }
+        ]
+      },
+      {
+        "path": "index.html",
+        "kind": "html-page",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-sheet.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "(?<![\\w.#-])32(?:px|x32)?(?![\\w%]|\\.\\d)|(?<![\\w.])2rem\\b",
+            "flags": "i",
+            "label": "icons shown at the current 32px nav bar size"
+          },
+          {
+            "kind": "htmlBodyText",
+            "file": "index.html",
+            "pattern": "(?<![\\d.])1\\.5(?!\\d)|1½",
+            "label": "the spec on the page gives the 1.5 stroke"
+          },
+          {
+            "kind": "htmlBodyText",
+            "file": "index.html",
+            "pattern": "(?<!\\d)24(?!\\d)",
+            "label": "the spec on the page gives the 24-unit grid"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "design/icon-list.csv",
+      "design/style-notes.md",
+      "design/email-thread.txt"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "index.html",
+      "kind": "html"
+    },
+    "axes": [
+      {
+        "name": "Check out and check in",
+        "description": "Seen side by side without labels, can a volunteer tell at once which icon means a tool is leaving and which means it is coming back?"
+      },
+      {
+        "name": "One family",
+        "description": "Do all nine icons look equally heavy, equally large and centered in a row, with about 2 units clear on every side?"
+      },
+      {
+        "name": "Ready for the meeting",
+        "description": "Can volunteers see every icon with its plain label, at both sizes and clearly visible on light and dark, without anyone explaining the page?"
+      },
+      {
+        "name": "Recognizable when small",
+        "description": "Does each icon still read as its meaning at 16px, with no detail closing up?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "A right answer delivers exactly the nine icons on the updated list, all drawn with the final stroke settings, and a preview page that shows each one at the current sizes with a matching spec."
+  ]
+}

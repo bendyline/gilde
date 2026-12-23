@@ -1,0 +1,340 @@
+{
+  "id": "data-join-merge",
+  "name": "Join / Merge Two Datasets",
+  "description": "Combine two datasets into one reconciled table on a shared key, correctly handling the join type, key mismatches, and duplicate fan-out. Profiles both sources and locks the join key, join type, and conflict rules FIRST (so the merge doesn't silently drop or duplicate rows), then builds the joined output, then verifies the match rate and that no row count exploded. Use this for joining two tables, merging datasets, a VLOOKUP-style match, enriching one file from another, or reconciling records across two sources.",
+  "entryStepId": "key-scope",
+  "triggers": [
+    "join two datasets",
+    "merge these tables",
+    "vlookup match",
+    "enrich one file from another",
+    "reconcile two data sources"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "One reconciled table that combines the two datasets on their shared key, with the join type that fits the request. No row is silently dropped or duplicated, and the final row count is explained by the match numbers.",
+    "deliverables": [
+      {
+        "id": "merged",
+        "path": "data/merged.csv",
+        "kind": "data-file",
+        "description": "The merged table as a CSV with a header row: the join key, the columns wanted from each source, and one consistent treatment of columns found in both"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "merged-table",
+        "kind": "acceptance",
+        "text": "data/merged.csv is a real CSV table: a header row, at least one data row, and the same number of columns in every row",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "data/merged.csv",
+            "bytes": 60
+          },
+          {
+            "kind": "sniff",
+            "file": "data/merged.csv",
+            "sniff": "data-table"
+          },
+          {
+            "kind": "csvShape",
+            "file": "data/merged.csv",
+            "minRows": 1,
+            "consistentColumns": true
+          }
+        ]
+      },
+      {
+        "id": "expected-columns",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "It has the join key and every column the request needs from both sources, under clear names",
+        "judge": {
+          "rubric": "Does the merged table contain the join key and every column the request needs from both sources, clearly named?"
+        }
+      },
+      {
+        "id": "counts-reported",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "The closing summary states the join key, join type and conflict rule used, the rows in each source, matched rows, unmatched rows kept or dropped, and the final row count",
+        "judge": {
+          "rubric": "Does the closing summary state the key, join type, conflict rule, rows in each source, matched rows, unmatched rows kept or dropped, and final row count?"
+        }
+      },
+      {
+        "id": "key-normalized",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The key is normalized the same way in both sources (spaces, letter case, number versus text, leading zeros), so no true match is missed and no distinct keys are merged",
+        "judge": {
+          "rubric": "Was the join key normalized the same way in both sources, with no match missed over formatting and no distinct keys collapsed together?"
+        }
+      },
+      {
+        "id": "join-type",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The join type fits the request: inner keeps only matches, left keeps every row of the first source, full keeps every row of both. Unmatched rows are handled accordingly",
+        "judge": {
+          "rubric": "Does the join type fit the request, and are a matched key, a key only in the first source and a key only in the second each handled as that type requires?"
+        }
+      },
+      {
+        "id": "no-fan-out",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The row count equals the matched rows plus any unmatched rows kept; repeated keys are checked in both sources and do not multiply rows by accident",
+        "judge": {
+          "rubric": "Is the final row count fully explained by the join type and by how often each key repeats, with no accidental duplicate rows?"
+        }
+      },
+      {
+        "id": "conflicts",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Columns found in both sources follow one stated rule throughout: a named source wins, or both are kept with suffixes such as _a and _b",
+        "judge": {
+          "rubric": "Is every column that appears in both sources resolved by one stated rule, applied the same way in every row?"
+        }
+      },
+      {
+        "id": "values-true",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Every value comes from the matching source row; blanks from unmatched rows stay blank rather than being guessed",
+        "judge": {
+          "rubric": "Do sampled rows carry the values of their matching source rows, with nothing invented to fill unmatched fields?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "key-scope",
+      "name": "Scope the join",
+      "description": "lock the join key, join type, and conflict rules",
+      "prompt": "Define the merge contract before joining. Step 1: profile BOTH sources — row counts, the candidate key column(s) in each, and the key's cardinality (is it unique, or one-to-many?). Step 2: assess key compatibility — same type/format? trailing whitespace or case differences? leading-zero or string-vs-number mismatches that must be normalized first? Step 3: choose the join type and justify it (inner = only matches; left = keep all of source A, enrich where matched; full = keep everything). Step 4: define conflict rules for columns present in both (which source wins, or keep both with suffixes) and the expected output column set. Step 5: write an acceptance-criteria checklist ('join key normalized in both', 'join type matches intent', 'output row count is explained by the join type and key cardinality', 'no unintended fan-out duplication', 'unmatched rows handled per the join type', 'expected columns present'). Call write_task_note and write the key analysis + join type + conflict rules + checklist to {{workPath}}/key-scope.md.\n\nThe deliverable `{{workPath}}/key-scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "planner",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/key-scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/key-scope.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/key-scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "key-scope",
+        "maxAttempts": 3
+      },
+      "next": "build"
+    },
+    {
+      "id": "build",
+      "name": "Build the merge",
+      "description": "normalize keys, join, and emit the reconciled table",
+      "prompt": "Execute the join exactly to the contract. Step 1: load both sources and normalize the join key in each (trim, case-fold, cast, zero-pad) per the scope. Step 2: perform the scoped join type on the normalized key. Step 3: apply conflict rules for overlapping columns (source-wins or suffixed _a/_b) and select the expected output columns. Step 4: track the numbers — rows in A, rows in B, matched rows, unmatched rows kept/dropped, and final row count — and confirm the final count is explained by the join type and key cardinality (not an accidental fan-out). Step 5: write the merged table to data/merged.csv with a header. On a loop-back, fix only the named gaps. Call write_task_note with the path and the match-rate / row-count reconciliation.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "data/merged.csv",
+        "minBytes": 1,
+        "sniff": "nonempty"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "data/merged.csv",
+            "bytes": 120
+          },
+          {
+            "kind": "sniff",
+            "file": "data/merged.csv",
+            "sniff": "data-table"
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 4
+      },
+      "next": "evaluate"
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Open data/merged.csv and verify the merge is correct and lossless-by-intent against {{workPath}}/key-scope.md. Step 1: confirm it parses and has the expected columns, and that the join key was normalized consistently in both sources. Step 2: reconcile the row count yourself — final must equal matched rows (plus any unmatched-kept for left/full) and must NOT be inflated by duplicate keys creating a cartesian fan-out; compute the match rate and sanity-check it. Step 3: pick 3 keys — one matched, one present only in A, one only in B — and confirm each was handled per the chosen join type. Step 4: confirm overlapping columns followed the conflict rule and no key-normalization error caused false misses. Write PASS/FAIL per criterion; any FAIL loops back to build.\n\nThen record your verdict — this is the whole point of the loop:\n\n1. If any criterion fails, first write the specific gaps to the task notes with `write_task_note`: which file, which part, and what is missing. The \"Build the merge\" step reads them when it fixes the work.\n2. When you have graded every criterion, write `{{workPath}}/verdict.md` with `write_artifact`. One line per criterion and no preamble: the criterion, its one-line reason, then PASS or FAIL as the last word on the line. Writing verdict.md completes this step.\n\nThe runtime routes on the verdict: every line PASS moves the task to \"Finish\"; any FAIL sends it back to \"Build the merge\" to fix those gaps, and a review that keeps failing pauses the task for the user. Mark a criterion PASS only when it is met. The build phase's completion gate already blocked a grossly-incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "consumes": [
+        {
+          "file": "data/merged.csv"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bPASS\\b(?!\\s*/)",
+            "label": "the verdict marks its criteria PASS",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bFAIL\\b(?!\\s*/)",
+            "label": "no criterion is marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 3
+      },
+      "next": "finish"
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "terminal": true
+    }
+  ],
+  "version": "1.0.6",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

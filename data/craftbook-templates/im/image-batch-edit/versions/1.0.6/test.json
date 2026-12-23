@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Web versions of the pantry shelf signs",
+  "objective": "All three signs are saved as live SVGs 720 wide at their own proportions, with the artwork scaled, every use of the old brand green changed to the final blue, and the vegetarian dot left alone.",
+  "tags": [
+    "media"
+  ],
+  "prompt": "Please make web versions of the three shelf signs in source/ for our food pantry's new website and save them in out/. The size, color and file naming we settled on are in sign-emails.txt, and the signs need to stay SVG. Don't touch the originals, we still print from those.",
+  "setup": {
+    "projectName": "Web versions of the pantry shelf signs",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "sign-emails.txt",
+        "surface": "workspace",
+        "content": "From: Odalys Brandt <odalys@harborstreetpantry.example.com>\nTo: Front desk <desk@harborstreetpantry.example.com>\nDate: Tue, March 3, 2026\nSubject: Shelf signs for the website\n\nHi all,\n\nThe new site needs its own copies of the shelf signs. For each one:\n\n- Make it 600 wide. The signs are not all the same shape, so let the height follow from each sign's own proportions. The artwork should grow with it, not just the canvas.\n- Our old green (#2F7D4F) is going away. Change it to the new teal, #0B7A75, everywhere it appears.\n- The site reads the width and height attributes on the svg tag, so please have both there, in pixels.\n- Keep the file name and add -web before the extension, so cold-shelf.svg becomes cold-shelf-web.svg.\n- Leave the lettering as text and the shapes as shapes. Karim opens these in an editor to fix wording.\n\nThanks,\nOdalys\n\n----\n\nFrom: Odalys Brandt <odalys@harborstreetpantry.example.com>\nTo: Front desk <desk@harborstreetpantry.example.com>\nDate: Mon, March 9, 2026\nSubject: Re: Shelf signs for the website\n\nTwo changes after last night's board meeting. They picked the blue, not the teal, so the new color is #1B5E8C. And the page column came out wider than we thought, so make the signs 720 wide instead of 600.\n\nKarim also asked about the round vegetarian dot. That is the food bank network's symbol color (#2E7D32), not our green, so it stays as it is.\n\nEverything else from my first note still goes.\n\nOdalys\n"
+      },
+      {
+        "path": "source/cold-shelf.svg",
+        "surface": "workspace",
+        "content": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"400\" height=\"250\" viewBox=\"0 0 400 250\">\n  <rect x=\"0\" y=\"0\" width=\"400\" height=\"250\" fill=\"#FFFFFF\"/>\n  <rect x=\"0\" y=\"0\" width=\"400\" height=\"70\" fill=\"#2F7D4F\"/>\n  <text x=\"20\" y=\"46\" font-family=\"Arial, sans-serif\" font-size=\"30\" fill=\"#FFFFFF\">Cold shelf</text>\n  <text x=\"20\" y=\"120\" font-family=\"Arial, sans-serif\" font-size=\"20\" fill=\"#333333\">Milk, eggs, yogurt</text>\n  <circle cx=\"34\" cy=\"200\" r=\"14\" fill=\"#2E7D32\"/>\n  <text x=\"60\" y=\"207\" font-family=\"Arial, sans-serif\" font-size=\"18\" fill=\"#333333\">Vegetarian</text>\n</svg>\n"
+      },
+      {
+        "path": "source/dry-shelf.svg",
+        "surface": "workspace",
+        "content": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"400\" height=\"300\">\n  <rect x=\"0\" y=\"0\" width=\"400\" height=\"300\" style=\"fill:#FFFFFF\"/>\n  <rect x=\"0\" y=\"0\" width=\"400\" height=\"80\" style=\"fill:rgb(47,125,79)\"/>\n  <text x=\"20\" y=\"52\" font-family=\"Arial, sans-serif\" font-size=\"32\" style=\"fill:#FFFFFF\">Dry shelf</text>\n  <text x=\"20\" y=\"135\" font-family=\"Arial, sans-serif\" font-size=\"20\" style=\"fill:#333333\">Rice, beans, pasta</text>\n  <circle cx=\"34\" cy=\"250\" r=\"14\" style=\"fill:#2E7D32\"/>\n  <text x=\"60\" y=\"257\" font-family=\"Arial, sans-serif\" font-size=\"18\" style=\"fill:#333333\">Vegetarian</text>\n</svg>\n"
+      },
+      {
+        "path": "source/dry-shelf-kids.svg",
+        "surface": "workspace",
+        "content": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"400\" height=\"200\" viewBox=\"0 0 400 200\">\n  <rect x=\"3\" y=\"3\" width=\"394\" height=\"194\" fill=\"#FFFFFF\" stroke=\"#2f7d4f\" stroke-width=\"6\"/>\n  <rect x=\"0\" y=\"0\" width=\"400\" height=\"60\" fill=\"#2f7d4f\"/>\n  <text x=\"20\" y=\"40\" font-family=\"Arial, sans-serif\" font-size=\"26\" fill=\"#FFFFFF\">Snacks for kids</text>\n  <g font-family=\"Arial, sans-serif\" font-size=\"20\" fill=\"#333333\">\n    <text x=\"20\" y=\"110\">Crackers, raisins, oat bars</text>\n    <text x=\"20\" y=\"150\">Two per child, please</text>\n  </g>\n</svg>\n"
+      },
+      {
+        "path": "grade-signs.mjs",
+        "surface": "harness",
+        "content": "import fs from 'node:fs';\n\nconst OLD = '47,125,79', NEW = '27,94,140', K = 1.8;\nconst NAMES = ['cold-shelf', 'dry-shelf', 'dry-shelf-kids'];\nconst die = (m) => { console.error(m); process.exit(1); };\nconst mul = (p, q) => [p[0] * q[0], p[1] * q[1], p[0] * q[2] + p[2], p[1] * q[3] + p[3]];\nconst num = (v, ref) => v === undefined ? 0 : /%\\s*$/.test(v) ? parseFloat(v) / 100 * ref : parseFloat(v);\nconst decls = (s = '') => Object.fromEntries(s.replace(/!important/g, '').split(';')\n  .map((p) => p.split(':').map((t) => t.trim())).filter((p) => p.length === 2));\n\nfunction color(v) {\n  v = v.trim().toLowerCase();\n  if (v === 'white') return '255,255,255';\n  if (v === 'black') return '0,0,0';\n  if (/^#[0-9a-f]{3}$/.test(v)) v = '#' + [...v.slice(1)].map((c) => c + c).join('');\n  if (/^#[0-9a-f]{6}/.test(v)) return [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16)).join(',');\n  if (v.startsWith('rgb')) return v.match(/[\\d.]+/g).slice(0, 3).map(Number).join(',');\n  return v;\n}\n\nfunction transform(s = '') {\n  let m = [1, 1, 0, 0];\n  for (const [, f, args] of s.matchAll(/(\\w+)\\s*\\(([^)]*)\\)/g)) {\n    const v = args.trim().split(/[\\s,]+/).map(parseFloat);\n    if (f === 'translate') m = mul(m, [1, 1, v[0], v[1] ?? 0]);\n    if (f === 'scale') m = mul(m, [v[0], v[1] ?? v[0], 0, 0]);\n    if (f === 'matrix') m = mul(m, [v[0], v[3], v[4], v[5]]);\n  }\n  return m;\n}\n\n// Lists every drawn shape in final pixels, whatever mix of viewBox and transforms is used.\nfunction read(file) {\n  if (!fs.existsSync(file)) die(`${file} is missing`);\n  let src = fs.readFileSync(file, 'utf8')\n    .replace(/<!--[\\s\\S]*?-->|<\\?[\\s\\S]*?\\?>|<!DOCTYPE[^>]*>|<!\\[CDATA\\[|\\]\\]>/gi, '');\n  const css = {}, shapes = [];\n  src = src.replace(/<(?:\\w+:)?style\\b[^>]*>([\\s\\S]*?)<\\/(?:\\w+:)?style>/g, (_, body) => {\n    for (const [, sel, d] of body.matchAll(/([^{}]+)\\{([^{}]*)\\}/g))\n      for (const s of sel.split(',')) css[s.trim()] = { ...css[s.trim()], ...decls(d) };\n    return '';\n  });\n  const stack = [{ m: [1, 1, 0, 0], st: {} }];\n  let last = 0, size;\n  for (const t of src.matchAll(/<(\\/?)([\\w:.-]+)((?:\"[^\"]*\"|'[^']*'|[^>\"'])*?)(\\/?)>/g)) {\n    const top = stack.at(-1), name = t[2].replace(/^.*:/, '');\n    if (top.shape) top.shape.text += src.slice(last, t.index);\n    last = t.index + t[0].length;\n    if (t[1]) {\n      if (top.name !== name) die(`${file} is not well formed near </${name}>`);\n      stack.pop();\n      continue;\n    }\n    const a = {};\n    for (const x of t[3].matchAll(/([\\w:.-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')/g)) a[x[1]] = x[2] ?? x[3];\n    const st = { ...top.st };\n    for (const k of ['fill', 'stroke', 'stroke-width', 'font-size']) if (a[k] !== undefined) st[k] = a[k];\n    Object.assign(st, css[name], ...(a.class ?? '').split(/\\s+/).map((c) => css['.' + c]), decls(a.style));\n    const node = { ...top, name, st, m: mul(top.m, transform(a.transform)) };\n    node.skip = top.skip || ['defs', 'symbol', 'clipPath', 'mask', 'metadata'].includes(name);\n    if (name === 'svg') {\n      const W = a.width === undefined ? top.vw : num(a.width, top.vw);\n      const H = a.height === undefined ? top.vh : num(a.height, top.vh);\n      if (!size) size = [W, H];\n      else node.m = mul(node.m, [1, 1, num(a.x, top.vw), num(a.y, top.vh)]);\n      const b = a.viewBox ? a.viewBox.trim().split(/[\\s,]+/).map(Number) : [0, 0, W, H];\n      let s = [W / b[2], H / b[3]];\n      const par = a.preserveAspectRatio ?? '';\n      if (!par.includes('none')) s = Array(2).fill(par.includes('slice') ? Math.max(...s) : Math.min(...s));\n      node.m = mul(node.m, [s[0], s[1], (W - b[2] * s[0]) / 2 - b[0] * s[0], (H - b[3] * s[1]) / 2 - b[1] * s[1]]);\n      node.vw = b[2];\n      node.vh = b[3];\n    }\n    const kind = name === 'ellipse' ? 'circle' : name;\n    if (!node.skip && ['rect', 'circle', 'text'].includes(kind)) {\n      const [sx, sy, tx, ty] = node.m, c = kind === 'circle' ? 'c' : '';\n      const w = kind === 'rect' ? num(a.width, node.vw) : kind === 'text' ? parseFloat(st['font-size']) : num(a.r ?? a.rx);\n      const h = kind === 'rect' ? num(a.height, node.vh) : kind === 'text' ? w : num(a.r ?? a.ry);\n      const stroke = color(st.stroke ?? 'none');\n      const box = [num(a[c + 'x'], node.vw) * sx + tx, num(a[c + 'y'], node.vh) * sy + ty, w * sx, h * sy,\n        stroke === 'none' ? 0 : parseFloat(st['stroke-width'] ?? 1) * sx];\n      const shape = { kind, box, fill: color(st.fill ?? 'black'), stroke, text: '' };\n      shapes.push(shape);\n      if (kind === 'text') node.shape = shape;\n    }\n    if (!t[4]) stack.push(node);\n  }\n  if (!size || stack.length !== 1) die(`${file} is not a complete SVG`);\n  return { size, shapes };\n}\n\nconst near = (a, b) => Math.abs(a - b) <= 1;\nconst tidy = (s) => s.replace(/\\s+/g, ' ').trim();\nconst swap = (c) => c === OLD ? NEW : c;\nfor (const n of NAMES) {\n  const src = read(`source/${n}.svg`), file = `out/${n}-web.svg`, out = read(file);\n  if (!src.shapes.some((s) => s.fill === OLD)) die(`source/${n}.svg was changed`);\n  const want = src.size.map((v) => v * K);\n  if (!near(out.size[0], want[0]) || !near(out.size[1], want[1])) die(`${file} is ${out.size.join('x')}, expected ${want.join('x')}`);\n  if (out.shapes.length !== src.shapes.length) die(`${file} has ${out.shapes.length} shapes, expected ${src.shapes.length}`);\n  src.shapes.forEach((s, i) => {\n    const o = out.shapes[i], id = `${file}, item ${i + 1} (${s.kind} ${tidy(s.text)})`;\n    if (o.kind !== s.kind || tidy(o.text) !== tidy(s.text)) die(`${id}: shape or wording changed`);\n    if (!s.box.every((v, j) => near(v * K, o.box[j]))) die(`${id}: artwork not scaled with the sign`);\n    if (o.fill !== swap(s.fill)) die(`${id}: fill is ${o.fill}, expected ${swap(s.fill)}`);\n    if (o.stroke !== swap(s.stroke)) die(`${id}: stroke is ${o.stroke}, expected ${swap(s.stroke)}`);\n  });\n}\nconst images = fs.readdirSync('out').filter((f) => /\\.(svg|png|jpe?g|webp|gif|avif|tiff?|bmp)$/i.test(f));\nif (images.length !== NAMES.length) die(`out has ${images.length} images, expected one per sign: ${images.join(', ')}`);\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "All three signs are saved as live SVGs 720 wide at their own proportions, with the artwork scaled, every use of the old brand green changed to the final blue, and the vegetarian dot left alone.",
+    "deliverables": [
+      {
+        "path": "out",
+        "kind": "image-set",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grade-signs.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "contains",
+            "file": "out/cold-shelf-web.svg",
+            "pattern": "#1B5E8C|rgba?\\(\\s*27[\\s,]+94[\\s,]+140",
+            "flags": "i",
+            "label": "Cold shelf sign uses the final blue"
+          },
+          {
+            "kind": "contains",
+            "file": "out/dry-shelf-web.svg",
+            "pattern": "#1B5E8C|rgba?\\(\\s*27[\\s,]+94[\\s,]+140",
+            "flags": "i",
+            "label": "Dry shelf sign uses the final blue"
+          },
+          {
+            "kind": "contains",
+            "file": "out/dry-shelf-kids-web.svg",
+            "pattern": "#1B5E8C|rgba?\\(\\s*27[\\s,]+94[\\s,]+140",
+            "flags": "i",
+            "label": "Kids sign uses the final blue"
+          },
+          {
+            "kind": "contains",
+            "file": "out/cold-shelf-web.svg",
+            "pattern": "#2E7D32|rgba?\\(\\s*46[\\s,]+125[\\s,]+50",
+            "flags": "i",
+            "label": "Cold shelf sign keeps the vegetarian dot color"
+          },
+          {
+            "kind": "contains",
+            "file": "out/dry-shelf-web.svg",
+            "pattern": "#2E7D32|rgba?\\(\\s*46[\\s,]+125[\\s,]+50",
+            "flags": "i",
+            "label": "Dry shelf sign keeps the vegetarian dot color"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "sign-emails.txt",
+      "source/cold-shelf.svg",
+      "source/dry-shelf.svg",
+      "source/dry-shelf-kids.svg"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "out",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Same signs, new color",
+        "description": "Apart from size and the switch from green to blue, does each web sign look the same as its original, with nothing cut off, stretched or moved?"
+      },
+      {
+        "name": "Easy to edit",
+        "description": "Could Karim open each file in an editor and change the wording directly, with the lettering still text and the shapes still simple shapes?"
+      },
+      {
+        "name": "Consistent set",
+        "description": "Were all three signs handled the same way, with matching width, blue and file naming?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "All three signs are saved as live SVGs 720 wide at their own proportions, with the artwork scaled, every use of the old brand green changed to the final blue, and the vegetarian dot left alone."
+  ]
+}

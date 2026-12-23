@@ -1,0 +1,146 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Parser for saved-view ticket filters",
+  "objective": "The parser follows the draft language as amended by the later email: \"and\" binds tighter than \"or\", a day is 8 hours, != replaces <>, keywords work in any case, and errors carry the 1-based line and column.",
+  "tags": [
+    "code"
+  ],
+  "prompt": "Please write the parser, with tests, for the filter language people type into saved views in Tidemark, our help desk app. Right now we pass whatever they type straight to the search service, and a typo just gives them an empty list, so I want a proper tree for good filters and a clear error for bad ones. The language is written up in docs/filter-language.md, Priya's email about the review is next to it, and views/saved-views.txt has some real filters from customers.",
+  "setup": {
+    "projectName": "Parser for saved-view ticket filters",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "package.json",
+        "surface": "workspace",
+        "content": "{\n  \"name\": \"tidemark-filters\",\n  \"version\": \"0.1.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node src/parser.test.js\"\n  }\n}\n"
+      },
+      {
+        "path": "docs/filter-language.md",
+        "surface": "workspace",
+        "content": "# Tidemark filter language\n\nDraft 2, 9 March 2026, Owen Baptiste\n\nA filter picks the tickets shown in a saved view. It is one expression, and nothing may follow it.\n\n## Writing a filter\n\n```\ncondition = field op value\n          | field \"in\" \"(\" value { \",\" value } \")\"\nop        = \"=\" | \"<>\" | \"<\" | \"<=\" | \">\" | \">=\"\nvalue     = string | number | duration | word\n```\n\n- A field is a lowercase letter followed by lowercase letters, digits or `_`. A word (`open`, `vip`) is spelled the same way.\n- `and`, `or`, `not` and `in` are keywords. They cannot be used as a field or a word.\n- A string is in double quotes and stays on one line. Inside it, `\\\"` is a quote and `\\\\` is a backslash.\n- A number is `3` or `12.5`. There are no negative numbers.\n- A duration is a whole number with `m`, `h` or `d` right after it: minutes, hours, or days of 24 hours.\n- Spaces and line breaks separate things and otherwise mean nothing. They are optional around symbols.\n\nConditions are joined with `and` and `or`, which have equal rank and are read left to right. `not` applies to the one condition, bracketed group or other `not` right after it. Round brackets group.\n\n## The tree\n\n`src/parser.js` is an ES module that exports `parseFilter(text)`. It returns plain objects with exactly these keys:\n\n| Filter | Node |\n| --- | --- |\n| `priority >= 3` | `{ type: \"Compare\", field: \"priority\", op: \">=\", value: 3 }` |\n| `status in (open, pending)` | `{ type: \"In\", field: \"status\", values: [\"open\", \"pending\"] }` |\n| `not X` | `{ type: \"Not\", expr: X }` |\n| `X and Y` | `{ type: \"And\", left: X, right: Y }` |\n| `X or Y` | `{ type: \"Or\", left: X, right: Y }` |\n\nStrings and words become JavaScript strings and numbers become numbers. A duration becomes `{ type: \"Duration\", minutes: 90 }`. Repeated `and` or `or` groups to the left. Brackets leave no node of their own.\n\n## Errors\n\nA bad filter throws `FilterSyntaxError`, a subclass of `Error` that the module also exports. Its message says what was expected and what was found. Its `offset` is the number of characters before the problem.\n"
+      },
+      {
+        "path": "docs/email-filter-review.txt",
+        "surface": "workspace",
+        "content": "From: Priya Raman <priya@tidemark.example.com>\nTo: Owen Baptiste <owen@tidemark.example.com>\nDate: Tue, 14 April 2026 16:12\nSubject: Filter language after today's review\n\nHi Owen,\n\nDraft 2 stands, apart from what we agreed today:\n\n- \"and\" binds tighter than \"or\". Everyone in the room read it that way. \"not\" is still the tightest.\n- Not equal is !=. We never shipped <>, so drop it and treat it like any other typo.\n- A day in a duration is a working day, and support works 8 hours.\n- The keywords work in any mix of capitals, since half our customers type AND. Fields and words stay lowercase only.\n- The editor can't use an offset. Put line and column on the error instead, both counted from 1. Point at the first character of whatever doesn't fit. If the filter stops too early, point just past its last character. If a string is never closed, point at its opening quote.\n\nOne thing about the export: \"Night shift\" really is broken, the customer never closed the bracket. It should give an error, not a result.\n\nPriya\n"
+      },
+      {
+        "path": "views/saved-views.txt",
+        "surface": "workspace",
+        "content": "# Exported 13 April 2026. One view per line: name | filter\nMy queue | status in (open, pending) and assignee = me\nNeeds a look | priority >= 4 or plan = enterprise and status != closed\nGoing stale | NOT status = closed AND age > 2d\nPhone app | origin = android and notes_count > 0 or order_id = \"A-1042\"\nSlow replies | (channel = email or channel = chat) and first_reply > 90m\nGold refunds | subject = \"Refund for \\\"Gold\\\" plan\" and refund >= 12.50\nNight shift | status = open and (priority > 3 or tag = vip\n"
+      },
+      {
+        "path": "grader/tree.mjs",
+        "surface": "harness",
+        "content": "import assert from 'node:assert/strict';\nimport { resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\nconst { parseFilter } = await import(pathToFileURL(resolve('src/parser.js')));\nconst c = (field, op, value) => ({ type: 'Compare', field, op, value });\nconst and = (left, right) => ({ type: 'And', left, right });\nconst or = (left, right) => ({ type: 'Or', left, right });\nconst d = (minutes) => ({ type: 'Duration', minutes });\nconst cases = [\n  ['status in (open, pending) and assignee = me', and({ type: 'In', field: 'status', values: ['open', 'pending'] }, c('assignee', '=', 'me'))],\n  ['NOT status = closed AND age > 2d', and({ type: 'Not', expr: c('status', '=', 'closed') }, c('age', '>', d(960)))],\n  ['origin = android and notes_count > 0 or order_id = \"A-1042\"', or(and(c('origin', '=', 'android'), c('notes_count', '>', 0)), c('order_id', '=', 'A-1042'))],\n  [String.raw`subject = \"Refund for \\\"Gold\\\" plan\" and refund >= 12.50`, and(c('subject', '=', 'Refund for \"Gold\" plan'), c('refund', '>=', 12.5))],\n  [String.raw`path = \"a\\\\b\"`, c('path', '=', 'a\\\\b')],\n  ['age in (90m, 3h, 1d, 7, \"x y\")', { type: 'In', field: 'age', values: [d(90), d(180), d(480), 7, 'x y'] }],\n  ['a!=1 Or(b<=2)', or(c('a', '!=', 1), c('b', '<=', 2))],\n  ['a < 1\\n  aNd b IN (x)', and(c('a', '<', 1), { type: 'In', field: 'b', values: ['x'] })],\n];\nfor (const [text, want] of cases) {\n  assert.deepEqual(JSON.parse(JSON.stringify(parseFilter(text))), want, `Wrong tree for: ${text}`);\n}\n"
+      },
+      {
+        "path": "grader/grouping.mjs",
+        "surface": "harness",
+        "content": "import assert from 'node:assert/strict';\nimport { resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\nconst { parseFilter } = await import(pathToFileURL(resolve('src/parser.js')));\nconst show = (n) => n.type === 'Not' ? `!${show(n.expr)}` : n.type === 'Compare' ? n.field : `(${show(n.left)} ${n.type} ${show(n.right)})`;\nconst cases = {\n  'priority >= 4 or plan = enterprise and status != closed': '(priority Or (plan And status))',\n  '(channel = email or channel = chat) and first_reply > 90m': '((channel Or channel) And first_reply)',\n  'a = 1 and b = 2 or c = 3 and d = 4': '((a And b) Or (c And d))',\n  'a = 1 or b = 2 or c = 3': '((a Or b) Or c)',\n  'a = 1 and b = 2 and c = 3': '((a And b) And c)',\n  'a = 1 or (b = 2 or c = 3)': '(a Or (b Or c))',\n  'not a = 1 and b = 2': '(!a And b)',\n  'not (a = 1 or b = 2)': '!(a Or b)',\n  'not not a = 1': '!!a',\n};\nfor (const [text, want] of Object.entries(cases)) {\n  assert.equal(show(parseFilter(text)), want, `Wrong grouping for: ${text}`);\n}\n"
+      },
+      {
+        "path": "grader/errors.mjs",
+        "surface": "harness",
+        "content": "import assert from 'node:assert/strict';\nimport { resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\nconst { parseFilter, FilterSyntaxError } = await import(pathToFileURL(resolve('src/parser.js')));\nconst cases = [\n  ['', 1, 1],\n  ['status =', 1, 9, /value|string|word|number|duration/i],\n  ['status open', 1, 8],\n  ['status = open and', 1, 18],\n  ['status = open and (priority > 3 or tag = vip', 1, 45, /\\)|paren|bracket/i],\n  ['status = open)', 1, 14],\n  ['status = open priority = 3', 1, 15],\n  ['a = 1 = 2', 1, 7],\n  ['status in ()', 1, 12],\n  ['status in (open, )', 1, 18],\n  ['status in (open pending)', 1, 17],\n  ['subject = \"Refund', 1, 11],\n  ['status = open and\\n  priority > > 3', 2, 14],\n  ['status = open & priority = 3', 1, 15],\n  ['Status = open', 1, 1],\n  ['or = 3', 1, 1],\n  ['status <> closed'],\n  ['age > 3w'],\n];\nfor (const [text, line, column, message] of cases) {\n  const name = JSON.stringify(text);\n  let error;\n  try { parseFilter(text); } catch (e) { error = e; }\n  assert.ok(error, `No error for ${name}`);\n  assert.ok(error instanceof FilterSyntaxError, `Not a FilterSyntaxError for ${name}: ${error}`);\n  if (line) assert.deepEqual([error.line, error.column], [line, column], `Wrong [line, column] for ${name}`);\n  if (message) assert.match(error.message, message, `Message for ${name} does not say what was expected`);\n}\n"
+      },
+      {
+        "path": "grader/tests-pass.mjs",
+        "surface": "harness",
+        "content": "import { spawnSync } from 'node:child_process';\nconst env = { ...process.env };\ndelete env.NODE_TEST_CONTEXT;\nconst run = spawnSync(process.execPath, ['src/parser.test.js'], { env, encoding: 'utf8' });\nif (run.status !== 0) {\n  console.error(`src/parser.test.js fails against src/parser.js\\n${run.stdout}\\n${run.stderr}`);\n  process.exit(1);\n}\n"
+      },
+      {
+        "path": "grader/tests-catch.mjs",
+        "surface": "harness",
+        "content": "// Breaks the parser in three ways; the submitted tests must notice each one.\nimport { spawnSync } from 'node:child_process';\nimport { cpSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { join, resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\nconst real = await import(pathToFileURL(resolve('src/parser.js')));\nconst env = { ...process.env };\ndelete env.NODE_TEST_CONTEXT;\nconst dir = mkdtempSync(join(tmpdir(), 'filters-'));\nconst passes = () => spawnSync(process.execPath, ['src/parser.test.js'], { cwd: dir, env }).status === 0;\nconst regroup = `const g = (n) => {\n  if (n?.type === 'Not') return { ...n, expr: g(n.expr) };\n  if (n?.type !== 'And' && n?.type !== 'Or') return n;\n  const left = g(n.left), right = g(n.right);\n  if (n.type === 'Or' && right.type === 'And') return { type: 'And', left: { type: 'Or', left, right: right.left }, right: right.right };\n  if (n.type === 'Or' && left.type === 'And') return { type: 'And', left: left.left, right: { type: 'Or', left: left.right, right } };\n  return { type: n.type, left, right };\n};`;\nconst broken = {\n  'bad filters are accepted': 'try { return real.parseFilter(text); } catch { return null; }',\n  'errors lose their position and message': `try { return real.parseFilter(text); } catch (e) {\n    for (const [k, value] of [['line', 999], ['column', 999], ['message', 'bad']]) Object.defineProperty(e, k, { value });\n    throw e; }`,\n  '\"and\" and \"or\" group wrongly': 'return g(real.parseFilter(text));',\n};\nconst problems = [];\ntry {\n  cpSync(process.cwd(), dir, { recursive: true });\n  if (!passes()) problems.push('src/parser.test.js does not pass against the finished parser');\n  else {\n    renameSync(join(dir, 'src/parser.js'), join(dir, 'src/parser.real.js'));\n    const extra = !('default' in real) ? '' : real.default === real.parseFilter ? 'export default parseFilter;' : \"export { default } from './parser.real.js';\";\n    for (const [what, body] of Object.entries(broken)) {\n      writeFileSync(join(dir, 'src/parser.js'), `import * as real from './parser.real.js';\\nexport * from './parser.real.js';\\n${regroup}\\nexport function parseFilter(text) { ${body} }\\n${extra}\\n`);\n      if (passes()) problems.push(`The tests still pass when ${what}`);\n    }\n  }\n} finally {\n  rmSync(dir, { recursive: true, force: true });\n}\nif (problems.length) {\n  console.error(problems.join('\\n'));\n  process.exit(1);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The parser follows the draft language as amended by the later email: \"and\" binds tighter than \"or\", a day is 8 hours, != replaces <>, keywords work in any case, and errors carry the 1-based line and column.",
+    "deliverables": [
+      {
+        "path": "src/parser.js",
+        "kind": "code-module",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/tree.mjs",
+            "timeoutMs": 20000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/grouping.mjs",
+            "timeoutMs": 20000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/errors.mjs",
+            "timeoutMs": 20000
+          }
+        ]
+      },
+      {
+        "path": "src/parser.test.js",
+        "kind": "code-with-tests",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/tests-pass.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/tests-catch.mjs",
+            "timeoutMs": 60000
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "package.json",
+      "docs/filter-language.md",
+      "docs/email-filter-review.txt",
+      "views/saved-views.txt"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "src/parser.js",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Helpful messages",
+        "description": "Would a support agent who mistyped a filter understand from the error message alone what to fix?"
+      },
+      {
+        "name": "Grammar on record",
+        "description": "Does the parser file state the grammar it implements, including the order in which not, and, and or bind, so the next developer need not work it out from the code?"
+      },
+      {
+        "name": "Real filters tested",
+        "description": "Do the tests cover the customers' saved views, including the broken Night shift view?"
+      },
+      {
+        "name": "Readable code",
+        "description": "Is the parser split into small, clearly named parts for reading tokens and for each grammar rule?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The parser follows the draft language as amended by the later email: \"and\" binds tighter than \"or\", a day is 8 hours, != replaces <>, keywords work in any case, and errors carry the 1-based line and column."
+  ]
+}

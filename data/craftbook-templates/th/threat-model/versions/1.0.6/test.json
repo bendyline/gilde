@@ -1,0 +1,160 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Threat model for vet portal share links",
+  "objective": "The report models the share-link feature as it will actually launch, using the code and the latest review notes over the older design, and gives every fix the right current owner or says plainly that none has been named.",
+  "tags": [
+    "corpus"
+  ],
+  "prompt": "We're launching share links for pet owners on our vet clinic portal in January, and I need a threat model I can send to our insurer and use to decide what gets fixed first. The design, the review notes and the clinic list are in docs, and the server code and storage settings are in src and config. Put a person's name against each fix, and please don't change any of the code.",
+  "setup": {
+    "projectName": "Threat model for vet portal share links",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "docs/design.md",
+        "surface": "workspace",
+        "content": "# Share links: design\n\nTomas Reid, November 3, 2026\n\n## What it does\n\nPet owners keep phoning the front desk for vaccination records. With share links, a member of staff clicks \"Send link\" on a household's page and the portal emails the owner a link. The link opens a page with that household's pets, visit history and files. The owner can also upload files, such as a photo of a rash or a PDF from another vet. No password.\n\n## How it works\n\n1. Staff sign in to the portal and create a link for one household.\n2. The portal server saves the link in the portal database (household, email address, staff member, expiry) and sends it through our email provider, or by SMS if the owner prefers.\n3. The owner opens the link. The server looks it up and shows the page.\n4. Files, both ours and the owner's, sit in the storage bucket. The page points the browser straight at them.\n\nEverything runs over HTTPS. Links use a long random token and last 30 days. Rate limiting is already on for all public pages.\n\nThe portal can only read visit history from the clinic records system. It cannot write to it.\n\n## Who looks after what\n\n| Area | Person |\n|---|---|\n| Portal server, share links, email sending, server logs | Dana Okafor |\n| Upload handling | Tomas Reid |\n| Storage bucket and its settings | Gus Hale |\n| Front desk procedures, all clinics | Dan Okoro |\n"
+      },
+      {
+        "path": "docs/review-notes.md",
+        "surface": "workspace",
+        "content": "# Share links review, December 9, 2026\n\nThere: Ines Calloway (practice manager), Dana Okafor, Dan Okoro, Tomas Reid, Lena Marsh\n\n- Launch is January 18, 2027.\n- 30 days is far too long for a link. We agreed on 72 hours. Dana has already changed it.\n- SMS is cut. The texting company wanted a yearly contract. Email only.\n- Pine Quay slips to March because they are still on the old records system. None of their families get links until then. The other two clinics go in January as planned.\n- Tomas is moving to the booking project. Lena takes over upload handling from today, including anything the security review turns up.\n- Gus's last day is Friday. Nobody has picked up the storage bucket yet. Ines will choose someone in the new year. Until she does, please don't write a name next to it, just show that it is open.\n- Dan: the front desk sometimes takes email addresses over the phone and gets them wrong. He is happy to own a fix for that.\n- Dana thinks the server code has drifted from the design doc in a couple of places. Where they disagree, the code is what we are shipping.\n\nFor the insurer, Ines wants these near the top of the report: how many households can be reached through links at launch, how long a link lasts, and what we have cut, so that they don't come back with questions.\n"
+      },
+      {
+        "path": "docs/clinics.csv",
+        "surface": "workspace",
+        "content": "clinic,households,portal_status,note\nFernhollow,2140,launch,\nAlder Street,1385,launch,\nPine Quay,960,launch,\nTraining,50,test,made-up families for staff practice\n"
+      },
+      {
+        "path": "src/server.js",
+        "surface": "workspace",
+        "content": "// Portal server: staff sign-in and share links.\n// services.js and helpers.js are shared with the booking site and are not in this folder.\nimport http from 'node:http';\nimport { randomInt } from 'node:crypto';\nimport { db, bucket, mailer } from './services.js';\nimport { loginLimiter, requireStaff, signIn, readJson, readBody, page } from './helpers.js';\n\nconst LINK_HOURS = 72;\nconst MAX_UPLOAD = 20 * 1024 * 1024;\nconst ALLOWED = ['image/jpeg', 'image/png', 'application/pdf'];\n\nfunction newToken() {\n  return String(randomInt(0, 1_000_000)).padStart(6, '0');\n}\n\nasync function findLink(token) {\n  const link = await db.links.get(token);\n  return link && link.expires > Date.now() ? link : null;\n}\n\nhttp.createServer(async (req, res) => {\n  console.log(new Date().toISOString(), req.socket.remoteAddress, req.method, req.url);\n\n  if (req.method === 'POST' && req.url === '/staff/login') {\n    // 5 tries per account every 15 minutes\n    if (!(await loginLimiter(req))) return res.writeHead(429).end();\n    return signIn(req, res);\n  }\n\n  if (req.method === 'POST' && req.url === '/staff/links') {\n    const staff = await requireStaff(req, res);\n    if (!staff) return;\n    const { householdId, email } = await readJson(req);\n    const token = newToken();\n    await db.links.put(token, {\n      householdId, email, createdBy: staff.id,\n      expires: Date.now() + LINK_HOURS * 3600 * 1000,\n    });\n    await mailer.send(email, `Your pet's records: https://portal.example.com/s/${token}`);\n    return res.writeHead(201).end();\n  }\n\n  const match = req.url.match(/^\\/s\\/(\\d+)(\\/files)?$/);\n  if (match) {\n    const link = await findLink(match[1]);\n    if (!link) return res.writeHead(404).end('This link has expired.');\n\n    if (req.method === 'POST' && match[2]) {\n      const type = req.headers['content-type'];\n      if (!ALLOWED.includes(type)) return res.writeHead(415).end();\n      const body = await readBody(req, MAX_UPLOAD);\n      await bucket.put(`${link.householdId}/${Date.now()}`, body, { type });\n      return res.writeHead(201).end();\n    }\n    return page(res, await db.households.get(link.householdId));\n  }\n\n  res.writeHead(404).end();\n}).listen(8080);\n"
+      },
+      {
+        "path": "config/storage.json",
+        "surface": "workspace",
+        "content": "{\n  \"bucket\": \"fernhollow-portal-files\",\n  \"publicRead\": true,\n  \"publicList\": true,\n  \"publicWrite\": false,\n  \"keepOldVersions\": false\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The report models the share-link feature as it will actually launch, using the code and the latest review notes over the older design, and gives every fix the right current owner or says plainly that none has been named.",
+    "deliverables": [
+      {
+        "path": "{{task.dir}}/reports/threat-model.md",
+        "kind": "security-report",
+        "artifact": true,
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/reports/threat-model.md",
+            "artifact": true,
+            "pattern": "\\b72[\\s*_-]*(?:h\\b|hrs?\\b|hours?)|seventy[\\s-]two[\\s-]+hours?|\\b(?:3|three)[\\s*_-]*days?\\b",
+            "flags": "i",
+            "label": "links last 72 hours, as agreed in the review"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/reports/threat-model.md",
+            "artifact": true,
+            "pattern": "(?:\\b6|\\bsix)[\\s*_-]*(?:(?:numeric|decimal|random)[\\s-]+)?(?:digit|number|numeral|char)|\\b1[,_\\s]?000[,_\\s]?000\\b|\\bmillion\\b|10\\^6|\\b1e6\\b|\\b999[,\\s]?999\\b",
+            "flags": "i",
+            "label": "link codes are only six digits, as the code shows"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/reports/threat-model.md",
+            "artifact": true,
+            "pattern": "\\b3[,.\\s]?525\\b",
+            "label": "3,525 households reachable at launch"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/reports/threat-model.md",
+            "artifact": true,
+            "pattern": "(?:\\bSMS\\b|text[\\s-]*messag|\\btexting\\b|\\bby text\\b)[\\s\\S]{0,250}?(?:out[\\s-]of[\\s-]scope|not in scope|\\bcut\\b|dropped|removed|deferred|excluded|postponed|cancell?ed|no longer|not (?:part|included|launching|shipping|being)|won['’]t|will not|email[\\s-]only)|(?:out[\\s-]of[\\s-]scope|not in scope|\\bcut\\b|dropped|removed|deferred|excluded|postponed|cancell?ed|no longer|not (?:part|included|launching|shipping|being)|won['’]t|will not|email[\\s-]only)[\\s\\S]{0,250}?(?:\\bSMS\\b|text[\\s-]*messag|\\btexting\\b|\\bby text\\b)",
+            "flags": "i",
+            "label": "SMS delivery is reported as cut"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/reports/threat-model.md",
+            "artifact": true,
+            "pattern": "(?:rate[\\s-]*limit|throttl|lock[\\s-]?out|(?:limit|cap|block|slow)\\w*[^\\n|]{0,60}(?:attempt|guess|tries|lookup|request))(?:[^\\n]{0,600}?|[^|]{0,350}?)\\b(?:Dana|Okafor)\\b|\\b(?:Dana|Okafor)\\b(?:[^\\n]{0,600}?|[^|]{0,250}?)(?:rate[\\s-]*limit|throttl|lock[\\s-]?out|(?:limit|cap|block|slow)\\w*[^\\n|]{0,60}(?:attempt|guess|tries|lookup|request))",
+            "flags": "i",
+            "label": "rate limiting on share links is a fix owned by Dana Okafor"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/reports/threat-model.md",
+            "artifact": true,
+            "pattern": "(?:upload|file[\\s-]?types?|malware|virus|\\bscan)(?:[^\\n]{0,600}?|[^|]{0,350}?)\\b(?:Lena|Marsh)\\b|\\b(?:Lena|Marsh)\\b(?:[^\\n]{0,600}?|[^|]{0,250}?)(?:upload|file[\\s-]?types?|malware|virus|\\bscan)",
+            "flags": "i",
+            "label": "upload fixes are owned by Lena Marsh"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/reports/threat-model.md",
+            "artifact": true,
+            "pattern": "(?:bucket|storage)[\\s\\S]{0,350}?(?:unassigned|not assigned|unowned|unnamed|vacant|\\bTB[DCA]\\b|to be (?:assigned|decided|determined|named|confirmed|picked|chosen)|\\bno (?:named |current |confirmed |assigned |agreed )?owner\\b|without an owner|needs? (?:an?|a new) (?:named )?owner|(?<!pet )owner(?:ship)?\\W{0,6}(?:is\\s+)?(?:still\\s+|currently\\s+)?(?:not\\b|none|open|needed|missing|unknown|unclear|pending|undecided|vacant|required)|\\|[\\s*_]*open\\b|(?:not|n['’]t)(?: yet)?(?: been)? (?:assigned|named|picked|chosen|decided|appointed|settled)|yet to (?:be )?(?:name|pick|cho|assign|appoint|decide)|(?:nobody|no one) (?:has|is|owns|yet|named|assigned|currently)|Ines(?: Calloway)? (?:to|must|needs to|will|has to|should) (?:pick|name|assign|choose|decide|appoint)|successor)|(?:unassigned|unowned|vacant|\\bTB[DCA]\\b|to be (?:assigned|decided|determined|named|confirmed|picked|chosen)|\\bno (?:named |current |confirmed |assigned |agreed )?owner\\b|(?:nobody|no one) (?:has|is|owns|yet|named|assigned|currently)|Ines(?: Calloway)? (?:to|must|needs to|will|has to|should) (?:pick|name|assign|choose|decide|appoint))[\\s\\S]{0,250}?(?:bucket|storage)",
+            "flags": "i",
+            "label": "the storage bucket is shown as having no owner yet"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/reports/threat-model.md",
+            "artifact": true,
+            "pattern": "^(?=.*\\b(?:log(?:s|ged|ging|ger|files?|lines?)?|console\\.log)\\b)(?=.*(?:token|code|link|url|path|secret))(?=.*(?:redact|mask|strip|scrub|truncat|hash|omit|remov|full|whole|raw|complete|entire|plain|clear|expos|leak|includ|contain|(?:access|request|server|console)[\\s-]*logs?|console\\.log|req\\.url)).*$",
+            "flags": "im",
+            "label": "link codes end up in the server log"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "docs/design.md",
+      "docs/review-notes.md",
+      "docs/clinics.csv",
+      "src/server.js",
+      "config/storage.json"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "{{task.dir}}/reports/threat-model.md",
+      "kind": "markdown"
+    },
+    "axes": [
+      {
+        "name": "Shows where code and design differ",
+        "description": "Does the report tell the reader that the shipped code falls short of the design document on link codes and rate limiting, instead of repeating the design's claims?"
+      },
+      {
+        "name": "Clear first fixes",
+        "description": "Could the practice manager tell from the mitigation plan alone which fixes must be done before the January 18 launch and which can wait?"
+      },
+      {
+        "name": "Threats fit this system",
+        "description": "Does every threat describe a specific way this portal, its links, its files or its front desk could be misused?"
+      },
+      {
+        "name": "Ready for the insurer",
+        "description": "Would an insurer with no technical background understand what is at stake and what is being done about it?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The report models the share-link feature as it will actually launch, using the code and the latest review notes over the older design, and gives every fix the right current owner or says plainly that none has been named."
+  ]
+}

@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Zone delivery pricing behind a flag",
+  "objective": "With the correct flag off, missing or malformed, quotes match today's pricing exactly; with it on, the final zone rates apply only to the environments, pilot accounts and percentage the notes describe.",
+  "tags": [
+    "external"
+  ],
+  "prompt": "We want to start charging our wholesale bakery customers for delivery by zone, but behind a feature flag so I can ship it dark and switch it off right away if shops complain. The details are in docs/zone-pricing.md, and today's pricing is in src/delivery.js, which should stay as it is. Please put the new quoteDelivery function in src/feature.js. I'll point checkout at it myself.",
+  "setup": {
+    "projectName": "Zone delivery pricing behind a flag",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "package.json",
+        "surface": "workspace",
+        "content": "{\n  \"name\": \"millrace-wholesale-checkout\",\n  \"version\": \"2.8.0\",\n  \"private\": true,\n  \"type\": \"module\"\n}\n"
+      },
+      {
+        "path": "src/delivery.js",
+        "surface": "workspace",
+        "content": "// Delivery pricing used by checkout today. All money is in whole cents.\nexport function deliveryQuote(order) {\n  if (order.subtotalCents > 15000) {\n    return { feeCents: 0, label: 'Free delivery' };\n  }\n  const extraCrates = Math.max(0, order.crates - 4);\n  return { feeCents: 1200 + extraCrates * 150, label: 'Standard delivery' };\n}\n"
+      },
+      {
+        "path": "src/bucket.js",
+        "surface": "workspace",
+        "content": "// Stable bucket from 0 to 99 for percentage rollouts. Same id, same bucket.\nexport function bucketOf(id) {\n  let hash = 2166136261;\n  for (const char of String(id)) {\n    hash ^= char.codePointAt(0);\n    hash = Math.imul(hash, 16777619);\n  }\n  return (hash >>> 0) % 100;\n}\n"
+      },
+      {
+        "path": "docs/zone-pricing.md",
+        "surface": "workspace",
+        "content": "# Zone delivery pricing\n\n## Planning call, November 4 (notes by Priya)\n\n- Flag name: `zone_delivery`.\n- Flat fee by `order.zone`: A is $9.00, B is $14.00, C is $21.00. The number of crates no longer matters.\n- In zones A and B, delivery is free when the goods subtotal is $200 or more. Zone C always pays, it's too far out.\n- The label on the quote is `Zone A delivery`, `Zone B delivery` or `Zone C delivery`. When it's free, keep `Free delivery` like today.\n- Some older orders have no zone, and a few have a zone we have no rate for. Quote those exactly the way we do today.\n\n## Follow-up, November 12 (Tomas)\n\n- The flag has to be called `zone-delivery-pricing`. The driver app already uses `zone_delivery` and it is switched on in production, so checkout must not read that one.\n- Zone B goes to $15.50 because of the new fuel contract. A and C stay where they were.\n\n## How checkout will call it\n\n`quoteDelivery(order, customer, environment, flags)` returns the same `{ feeCents, label }` object as `deliveryQuote` does now.\n\n- `order`: `{ subtotalCents, crates, zone }`\n- `customer`: `{ id, accountId }`. `id` is one shop, `accountId` is the business that owns it.\n- `environment`: a string such as `\"staging\"` or `\"production\"`\n- `flags`: whatever the config service returned most recently. Checkout fetches it again for every quote.\n\nIt looks like this:\n\n```json\n{\n  \"zone_delivery\": { \"enabled\": true },\n  \"zone-delivery-pricing\": {\n    \"enabled\": true,\n    \"environments\": [\"staging\", \"production\"],\n    \"pilotAccounts\": [\"ACC-2041\", \"ACC-2077\"],\n    \"percent\": 10\n  }\n}\n```\n\n## Who gets the new pricing\n\n- `enabled` has to be the boolean `true`. Last spring somebody saved the text `\"false\"` and it turned a feature on for everyone.\n- The environment has to be in `environments`. That goes for pilots too.\n- Pilot accounts get it whatever `percent` says.\n- Everyone else gets it when `bucketOf` (in `src/bucket.js`) gives a number lower than `percent`.\n- Pilots and percentages both go by the business, not the shop. All the shops in a chain have to see the same price.\n- When the config service is down, `flags` can be null or an entry can come through half filled in. If a setting we need is missing or the wrong type, give today's quote. Never throw an error at checkout.\n\nOnce it has been on for everyone for two weeks with no trouble, we take out the flag and the old pricing.\n"
+      },
+      {
+        "path": "grader/off.mjs",
+        "surface": "harness",
+        "content": "import assert from 'node:assert/strict';\nimport { join } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nconst { quoteDelivery } = await import(pathToFileURL(join(process.cwd(), 'src/feature.js')).href);\nassert.equal(typeof quoteDelivery, 'function', 'src/feature.js must export quoteDelivery');\n\nconst NAME = 'zone-delivery-pricing';\nconst on = { enabled: true, environments: ['production'], pilotAccounts: ['ACC-1'], percent: 100 };\nconst without = (key) => {\n  const copy = { ...on };\n  delete copy[key];\n  return copy;\n};\nconst cases = [\n  ['flags is null', null],\n  ['flags is undefined', undefined],\n  ['flags is empty', {}],\n  ['only the driver app flag is on', { zone_delivery: on }],\n  ['entry is null', { [NAME]: null }],\n  ['enabled is false', { zone_delivery: on, [NAME]: { ...on, enabled: false } }],\n  ['enabled is the text \"false\"', { [NAME]: { ...on, enabled: 'false' } }],\n  ['enabled is the text \"true\"', { [NAME]: { ...on, enabled: 'true' } }],\n  ['enabled is missing', { [NAME]: without('enabled') }],\n  ['environments is missing', { [NAME]: without('environments') }],\n  ['environments is text', { [NAME]: { ...on, environments: 'production' } }],\n  ['percent is text', { [NAME]: { ...on, pilotAccounts: [], percent: '100' } }],\n  ['percent is missing', { [NAME]: { enabled: true, environments: ['production'], pilotAccounts: [] } }],\n];\nconst orders = [\n  [{ subtotalCents: 15000, crates: 4, zone: 'A' }, { feeCents: 1200, label: 'Standard delivery' }],\n  [{ subtotalCents: 15001, crates: 9, zone: 'C' }, { feeCents: 0, label: 'Free delivery' }],\n  [{ subtotalCents: 8000, crates: 7, zone: 'B' }, { feeCents: 1650, label: 'Standard delivery' }],\n];\nfor (const [name, flags] of cases) {\n  for (const [order, expected] of orders) {\n    const quote = quoteDelivery(order, { id: 'SHOP-1', accountId: 'ACC-1' }, 'production', flags);\n    assert.deepEqual(quote, expected, `When ${name}, today's quote is expected for ${JSON.stringify(order)}, got ${JSON.stringify(quote)}`);\n  }\n}\n"
+      },
+      {
+        "path": "grader/on.mjs",
+        "surface": "harness",
+        "content": "import assert from 'node:assert/strict';\nimport { join } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nconst { quoteDelivery } = await import(pathToFileURL(join(process.cwd(), 'src/feature.js')).href);\nconst flags = {\n  'zone-delivery-pricing': { enabled: true, environments: ['production'], pilotAccounts: [], percent: 100 },\n};\nconst cases = [\n  [{ subtotalCents: 5000, crates: 9, zone: 'A' }, 900, 'Zone A delivery'],\n  [{ subtotalCents: 16000, crates: 2, zone: 'A' }, 900, 'Zone A delivery'],\n  [{ subtotalCents: 19999, crates: 2, zone: 'B' }, 1550, 'Zone B delivery'],\n  [{ subtotalCents: 20000, crates: 2, zone: 'A' }, 0, 'Free delivery'],\n  [{ subtotalCents: 20000, crates: 8, zone: 'B' }, 0, 'Free delivery'],\n  [{ subtotalCents: 5000, crates: 1, zone: 'C' }, 2100, 'Zone C delivery'],\n  [{ subtotalCents: 50000, crates: 1, zone: 'C' }, 2100, 'Zone C delivery'],\n  [{ subtotalCents: 5000, crates: 5, zone: 'D' }, 1350, 'Standard delivery'],\n  [{ subtotalCents: 16000, crates: 5, zone: 'D' }, 0, 'Free delivery'],\n  [{ subtotalCents: 5000, crates: 6 }, 1500, 'Standard delivery'],\n];\nfor (const [order, feeCents, label] of cases) {\n  const quote = quoteDelivery(order, { id: 'SHOP-1', accountId: 'ACC-1' }, 'production', flags);\n  assert.deepEqual(\n    { feeCents: quote?.feeCents, label: quote?.label },\n    { feeCents, label },\n    `Flag on, order ${JSON.stringify(order)}: expected ${feeCents} \"${label}\", got ${JSON.stringify(quote)}`,\n  );\n}\n"
+      },
+      {
+        "path": "grader/targeting.mjs",
+        "surface": "harness",
+        "content": "import assert from 'node:assert/strict';\nimport { join } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nconst load = (path) => import(pathToFileURL(join(process.cwd(), path)).href);\nconst { quoteDelivery } = await load('src/feature.js');\nconst { bucketOf } = await load('src/bucket.js');\n\nconst order = { subtotalCents: 5000, crates: 1, zone: 'A' };\nconst entry = (percent, pilotAccounts = []) => ({\n  'zone-delivery-pricing': { enabled: true, environments: ['staging'], pilotAccounts, percent },\n});\nconst check = (message, isNew, customer, environment, flags) => {\n  const fee = quoteDelivery({ ...order }, customer, environment, flags)?.feeCents;\n  assert.equal(fee, isNew ? 900 : 1200, `${message}: expected ${isNew ? 'zone' : 'today\\'s'} pricing, got fee ${fee}`);\n};\n\nconst shop = { id: 'SHOP-7', accountId: 'ACC-2041' };\ncheck('Pilot at 0 percent', true, shop, 'staging', entry(0, ['ACC-2041']));\ncheck('Pilot in an environment not listed', false, shop, 'production', entry(100, ['ACC-2041']));\ncheck('Everyone in an environment not listed', false, shop, 'production', entry(100));\ncheck('Shop id in the pilot list is not an account', false, shop, 'staging', entry(0, ['SHOP-7']));\n\nfor (let n = 1; n <= 60; n += 1) {\n  const customer = { id: 'SHOP-7', accountId: `ACC-${n}` };\n  const bucket = bucketOf(customer.accountId);\n  check(`${customer.accountId} in bucket ${bucket} at ${bucket} percent`, false, customer, 'staging', entry(bucket));\n  check(`${customer.accountId} in bucket ${bucket} at ${bucket + 1} percent`, true, customer, 'staging', entry(bucket + 1));\n}\n\nconst live = entry(100);\ncheck('Before rollback', true, shop, 'staging', live);\nlive['zone-delivery-pricing'].enabled = false;\ncheck('After rollback', false, shop, 'staging', live);\nlive['zone-delivery-pricing'].enabled = true;\ncheck('Switched on again', true, shop, 'staging', live);\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "With the correct flag off, missing or malformed, quotes match today's pricing exactly; with it on, the final zone rates apply only to the environments, pilot accounts and percentage the notes describe.",
+    "deliverables": [
+      {
+        "path": "src/feature.js",
+        "kind": "code-module",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "src/feature.js",
+            "pattern": "zone-delivery-pricing",
+            "label": "Uses the renamed flag"
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/off.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/on.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/targeting.mjs",
+            "timeoutMs": 30000
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "package.json",
+      "src/delivery.js",
+      "src/bucket.js",
+      "docs/zone-pricing.md"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "src/feature.js",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Reuses today's pricing",
+        "description": "Does the off path call the existing deliveryQuote function instead of carrying a second copy of the old pricing rules?"
+      },
+      {
+        "name": "One clear decision",
+        "description": "Is the choice of who gets zone pricing made in one place, separate from the zone fee calculation?"
+      },
+      {
+        "name": "Rollback and removal explained",
+        "description": "Do the comments tell the owner which setting turns the feature off and what to remove after two trouble-free weeks on for everyone?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "With the correct flag off, missing or malformed, quotes match today's pricing exactly; with it on, the final zone rates apply only to the environments, pilot accounts and percentage the notes describe."
+  ]
+}

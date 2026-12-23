@@ -1,0 +1,372 @@
+{
+  "id": "invoice-generator",
+  "name": "Invoice Generator",
+  "description": "Generate a clean, professional, print-ready invoice from billing details — sender/recipient, line items with quantity and rate, subtotal, tax, total, invoice number, dates, and payment instructions. Scopes the required fields and the tax/total math FIRST (a wrong total is the one unforgivable invoice bug), then builds a polished single-file HTML invoice with an itemized table and correctly computed totals. Use for freelancer/contractor billing, one-off invoices, and invoice templates.",
+  "entryStepId": "scope",
+  "triggers": [
+    "generate an invoice",
+    "make an invoice",
+    "create a bill",
+    "freelance invoice",
+    "invoice template",
+    "billing document"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "A print-ready, single-file HTML invoice built from the owner's billing details, with every line, the total and the balance still owed computed correctly and nothing about tax or payment invented.",
+    "deliverables": [
+      {
+        "id": "invoice",
+        "path": "invoice.html",
+        "kind": "html-page",
+        "description": "The finished invoice: one self-contained HTML page with inline CSS, showing seller, client, invoice number, issue and due dates, itemized lines, subtotal, adjustments, total, payments received, balance owed and payment instructions"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "complete-page",
+        "kind": "acceptance",
+        "text": "invoice.html is a complete, well-formed HTML page with its CSS inline, so it opens and prints on its own",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "invoice.html",
+            "bytes": 400
+          },
+          {
+            "kind": "sniff",
+            "file": "invoice.html",
+            "sniff": "html-complete"
+          },
+          {
+            "kind": "htmlLint",
+            "file": "invoice.html"
+          },
+          {
+            "kind": "contains",
+            "file": "invoice.html",
+            "pattern": "<style\\b|\\bstyle\\s*=",
+            "flags": "i",
+            "label": "inline CSS"
+          }
+        ]
+      },
+      {
+        "id": "labeled-fields",
+        "kind": "acceptance",
+        "text": "It labels the \"Invoice number\", the issue date, the \"Due date\" and the \"Total\"",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "invoice.html",
+            "pattern": "invoice(?:\\s|<[^>]*>|&nbsp;|:)*(?:number|num\\b|no\\b|#|&#35;|№|ref|id\\b|[a-z]{0,5}[-\\s]?\\d)|\\binv[-#\\s]*\\d",
+            "flags": "i",
+            "label": "an invoice number"
+          },
+          {
+            "kind": "contains",
+            "file": "invoice.html",
+            "pattern": "\\bdue\\b|\\bpayable\\b|\\bpay(?:ment)?\\s+(?:by|within|terms)|\\bnet\\s*\\d+",
+            "flags": "i",
+            "label": "a due date or payment terms"
+          },
+          {
+            "kind": "contains",
+            "file": "invoice.html",
+            "pattern": "\\btotal|amount\\s+(?:due|owed|payable)|balance\\s+(?:due|owed|outstanding)",
+            "flags": "i",
+            "label": "a total"
+          }
+        ]
+      },
+      {
+        "id": "itemized",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Every billable item supplied has its own line with description, quantity, rate and amount; none is added, merged away or left out",
+        "judge": {
+          "rubric": "Does the invoice list every billable item from the supplied records, each with description, quantity, rate and amount, and no others?"
+        }
+      },
+      {
+        "id": "nothing-invented",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Bank details, tax, discounts and payment instructions appear only as the owner supplied them. Missing facts that affect the amount are reported to the owner, not guessed.",
+        "judge": {
+          "rubric": "Do all tax, discount, bank and payment details come from what the owner supplied, with any missing fact that affects the amount reported rather than guessed?"
+        }
+      },
+      {
+        "id": "adds-up",
+        "kind": "quality",
+        "text": "The math is right: each amount is quantity times rate, and the lines add up to the subtotal and total",
+        "checks": [
+          {
+            "kind": "figures",
+            "file": "invoice.html"
+          }
+        ],
+        "enforce": "advisory"
+      },
+      {
+        "id": "balance-owed",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Stated discounts and taxes are applied correctly. Deposits, credits and payments already received are shown separately from the invoice total and subtracted exactly once to give the outstanding balance.",
+        "judge": {
+          "rubric": "Does the outstanding balance equal the subtotal with stated discounts and taxes applied, minus each deposit, credit or payment received exactly once?"
+        }
+      },
+      {
+        "id": "matches-records",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Parties, invoice number, dates, quantities, rates and currency match the supplied billing details, work records and receipts",
+        "judge": {
+          "rubric": "Do the parties, invoice number, dates, quantities, rates and currency all match the supplied records?"
+        }
+      },
+      {
+        "id": "clear-and-printable",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "It looks professional and stays readable in print, and its labels leave no doubt what the client still owes, by when and how to pay",
+        "judge": {
+          "rubric": "Would a client reading the printed page see at once what they still owe, by when and how to pay, in a clean, professional layout?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Scope the invoice",
+      "description": "required fields, line items, and the tax/total math rules",
+      "prompt": "Read the billing details, work records and receipts the owner supplied. In {{workPath}}/scope.md record the seller, bill-to party, invoice reference, dates and payment instructions as supplied. For each billable item record the quantity, rate, currency and extended amount. Show the subtotal and any stated discounts or taxes. Record deposits or credits already received separately, with the balance still owed. Flag missing facts that affect the amount instead of guessing.\n\nThe deliverable `{{workPath}}/scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "planner",
+      "advanceWhen": {
+        "file": "{{workPath}}/scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/scope.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "build",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "build",
+      "name": "Build the invoice",
+      "description": "render invoice.html with an itemized table and correct totals",
+      "prompt": "Open {{workPath}}/scope.md with `read_artifact` and cross-check the supporting records. Write invoice.html with `write_file` as a self-contained printable invoice with inline CSS. Label the seller, client, invoice number, issue and due dates. Itemize each description, quantity, rate and amount. Show the subtotal, confirmed adjustments, invoice total, any payments already received and the outstanding balance in the supplied currency. Apply a deposit exactly once. Use the payment instructions the owner supplied and never invent bank details or tax. Keep the page readable in print.",
+      "suggestedRole": "developer",
+      "consumes": [
+        {
+          "file": "{{workPath}}/scope.md",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "invoice.html",
+        "minBytes": 1,
+        "sniff": "html-complete"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "invoice.html",
+            "bytes": 800
+          },
+          {
+            "kind": "htmlLint",
+            "file": "invoice.html"
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkHtmlComplete",
+            "scope": "standard",
+            "inputs": {
+              "file": "invoice.html"
+            }
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 4
+      },
+      "next": "evaluate",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace"
+      }
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Read {{workPath}}/scope.md, the source records and invoice.html. Check the printed invoice number, parties, due date and payment instructions. Recalculate each line and reconcile the total, discounts, taxes and already-received payments to the outstanding balance. Verify labels make it clear what the client still owes. Name each correction with the amount that belongs there.\n\nThen write your verdict to the artifact `{{task.dir}}/verdict.md` with `write_artifact`: one line per acceptance criterion, each marked **PASS** or **FAIL**, and for every FAIL the specific gap to fix. Then call `advance_task_step({ ref, stepId: \"evaluate\" })` with no target.\n\nThe runtime routes on what you wrote: every criterion PASS → finish; any FAIL → back to `build`, where the builder fixes exactly the gaps you named. Mark PASS only for a criterion you actually checked. The build phase's completion gate already blocked a grossly incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "consumes": [
+        {
+          "file": "invoice.html"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{task.dir}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bPASS\\b",
+            "label": "verdict lists passing criteria",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bFAIL\\b",
+            "label": "no criterion marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 3
+      },
+      "next": "finish",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "terminal": true,
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      }
+    }
+  ],
+  "version": "1.0.7",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

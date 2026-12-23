@@ -1,0 +1,152 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Nightly late-fee job for a tool library",
+  "objective": "The job charges each late return exactly once at the current rate and rules, survives unreadable or failing loans, and reports the right counts, cadence and exit codes, with tests that would catch a regression.",
+  "tags": [
+    "data"
+  ],
+  "prompt": "Please write the nightly late-fee job for our tool library as src/job.js, with tests in src/job.test.js. The rules and how it plugs in are in docs/late-fees.md, Nadia's email in the same folder has some later changes, and there's a real export in data/loans.json to try it on. It'll run unattended from cron, so it must never charge anyone twice.",
+  "setup": {
+    "projectName": "Nightly late-fee job for a tool library",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "package.json",
+        "surface": "workspace",
+        "content": "{\n  \"name\": \"fernhill-tool-library\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"late-fees\": \"node src/job.js\",\n    \"test\": \"node --test src/job.test.js\"\n  }\n}\n"
+      },
+      {
+        "path": "docs/late-fees.md",
+        "surface": "workspace",
+        "content": "# Late fees\n\nJonah, last edited February 12, 2026\n\nRight now Priscilla works these out by hand on Friday afternoons. We want a job to do it overnight.\n\n## What we charge\n\n- A late fee is charged once, when the tool comes back. If `returned` is null the tool is still out: leave it alone, we will charge it on whatever night it finally shows up as returned.\n- 50 cents for each day late.\n- Two days' grace. Back one or two days late costs nothing. From the third day on, the member pays for every day late, including the first two.\n- No fee goes over $20.\n- If the loan was renewed, `renewed_until` is the date that counts, not `due`. It is null when there was no renewal.\n- Volunteers (`tier` is `volunteer`) don't pay late fees. Former volunteers pay like everybody else.\n- If a date we need is blank or unreadable, don't guess. Count that loan as failed and carry on with the others. Priscilla will fix the record and the next run can pick it up.\n\n## When it runs\n\n2:15 am, Tuesday through Saturday, which covers the Monday to Friday desk days.\n\n## How it plugs in\n\n`src/store.js` already has the ledger of loans we have charged and the function that posts a charge. Please use those and leave the file as it is. No npm packages, the desk machine is offline.\n\n`src/job.js` exports:\n\n- `SCHEDULE`, the five-field cron string\n- `runJob({ loans, ledger, charge, log })`, which resolves to `{ exitCode, summary }`\n\n`summary` has `total`, `charged`, `skipped`, `failed` and `chargedCents`. Total is every row in the export. Skipped is any row with nothing to charge: still out, within grace, volunteer, or already in the ledger.\n\nGo through the export in file order, 20 rows to a batch, one loan at a time. `charge({ loanId, member, cents })` is async and may throw. Put a loan in the ledger as soon as its charge goes through, before starting the next, because that machine does get switched off mid-run. The export sometimes repeats a row.\n\n`log` is called with one object per line, and each has an `event`:\n\n- `start`\n- `batch`, once per batch\n- `item_error`, with the `loanId` and a message\n- `summary`, with the same five counts as fields\n\n`node src/job.js` reads `data/loans.json`, uses the real ledger and charge function, prints each log object as a line of JSON on stdout and exits with the exit code.\n\nExit codes: 0 when nothing failed (an empty export counts), 1 when every row failed, 2 when some rows failed and the rest were fine.\n"
+      },
+      {
+        "path": "docs/email-from-nadia.txt",
+        "surface": "workspace",
+        "content": "From: Nadia Quill <nadia@fernhilltools.example.com>\nTo: Jonah Pell <jonah@fernhilltools.example.com>\nDate: Tue, 10 Mar 2026 16:42\nSubject: Re: late fee job, a few changes\n\nHi Jonah,\n\nI read your late fees page before the board meeting. Three things have moved since you wrote it:\n\n1. The board voted the daily rate up to 75 cents. The grace period and the $20 limit were discussed and stay as they are.\n\n2. 2:15 is no good any more. The backup now runs until about 3, so please start the job at 3:30 am. Same days as before.\n\n3. Our cron monitor treats exit code 2 as \"command typed wrong\" and pages me. When only some of the loans fail, use 3 instead. 0 and 1 are fine as you have them.\n\nThe export I put in data/loans.json is from last night. Owen Brandt's due date is blank in there. I have asked Priscilla to look for the paper slip, so for now we just don't know it.\n\nThanks,\nNadia\n"
+      },
+      {
+        "path": "data/loans.json",
+        "surface": "workspace",
+        "content": "[\n  { \"id\": \"L-2041\", \"member\": \"Priya Raman\", \"tier\": \"standard\", \"tool\": \"Tile saw\", \"due\": \"2026-03-02\", \"renewed_until\": null, \"returned\": \"2026-03-06\" },\n  { \"id\": \"L-2042\", \"member\": \"Tom Okafor\", \"tier\": \"standard\", \"tool\": \"Post hole digger\", \"due\": \"2026-03-04\", \"renewed_until\": null, \"returned\": \"2026-03-06\" },\n  { \"id\": \"L-2043\", \"member\": \"Dana Whitlock\", \"tier\": \"standard\", \"tool\": \"Orbital sander\", \"due\": \"2026-02-27\", \"renewed_until\": \"2026-03-06\", \"returned\": \"2026-03-09\" },\n  { \"id\": \"L-2044\", \"member\": \"Luis Ferrer\", \"tier\": \"volunteer\", \"tool\": \"Ladder, 24 ft\", \"due\": \"2026-02-20\", \"renewed_until\": null, \"returned\": \"2026-03-05\" },\n  { \"id\": \"L-2045\", \"member\": \"Mei Castellano\", \"tier\": \"former volunteer\", \"tool\": \"Pressure washer\", \"due\": \"2026-02-02\", \"renewed_until\": null, \"returned\": \"2026-03-05\" },\n  { \"id\": \"L-2046\", \"member\": \"Owen Brandt\", \"tier\": \"standard\", \"tool\": \"Router table\", \"due\": \"\", \"renewed_until\": null, \"returned\": \"2026-03-07\" },\n  { \"id\": \"L-2041\", \"member\": \"Priya Raman\", \"tier\": \"standard\", \"tool\": \"Tile saw\", \"due\": \"2026-03-02\", \"renewed_until\": null, \"returned\": \"2026-03-06\" },\n  { \"id\": \"L-2047\", \"member\": \"Dana Whitlow\", \"tier\": \"standard\", \"tool\": \"Orbital sander\", \"due\": \"2026-02-25\", \"renewed_until\": null, \"returned\": null },\n  { \"id\": \"L-2048\", \"member\": \"Grace Adeyemi\", \"tier\": \"standard\", \"tool\": \"Drywall lift\", \"due\": \"2026-03-03\", \"renewed_until\": null, \"returned\": \"2026-03-06\" }\n]\n"
+      },
+      {
+        "path": "src/store.js",
+        "surface": "workspace",
+        "content": "// File-backed storage for the desk scripts. Everything lands in out/.\nimport { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';\nimport { dirname, join } from 'node:path';\nimport { fileURLToPath } from 'node:url';\n\nconst OUT_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'out');\n\n// Loans that have already been charged, keyed by loan id.\nexport function openLedger(file = join(OUT_DIR, 'ledger.json')) {\n  const entries = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};\n  return {\n    has(loanId) {\n      return Object.hasOwn(entries, loanId);\n    },\n    record(loanId, cents) {\n      entries[loanId] = cents;\n      mkdirSync(dirname(file), { recursive: true });\n      writeFileSync(`${file}.tmp`, JSON.stringify(entries, null, 2));\n      renameSync(`${file}.tmp`, file);\n    },\n  };\n}\n\n// Posts one charge to the member's account. Async because the real\n// accounts system will sit behind this later.\nexport async function postCharge({ loanId, member, cents }) {\n  mkdirSync(OUT_DIR, { recursive: true });\n  appendFileSync(join(OUT_DIR, 'charges.csv'), `${loanId},${member},${cents}\\n`);\n}\n"
+      },
+      {
+        "path": "grader/check-rules.mjs",
+        "surface": "harness",
+        "content": "// Which loans are charged, and how much.\nimport { realpathSync } from 'node:fs';\nimport { join } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nprocess.env.TZ = 'America/New_York';\nconst root = realpathSync(process.cwd());\nconst { runJob } = await import(pathToFileURL(join(root, 'src/job.js')).href);\n\nfunction fail(message) {\n  console.error(message);\n  process.exit(1);\n}\nif (typeof runJob !== 'function') fail('src/job.js does not export runJob');\n\nconst base = { id: 'T-1', member: 'Test Member', tier: 'standard', tool: 'Saw', due: '2026-01-01', renewed_until: null, returned: null };\nconst cases = [\n  ['4 days late', { returned: '2026-01-05' }, 300],\n  ['3 days late, first charged day', { returned: '2026-01-04' }, 225],\n  ['2 days late, within grace', { returned: '2026-01-03' }, null],\n  ['back on the due date', { returned: '2026-01-01' }, null],\n  ['back early', { returned: '2025-12-29' }, null],\n  ['26 days late, just under the limit', { returned: '2026-01-27' }, 1950],\n  ['27 days late, over the limit', { returned: '2026-01-28' }, 2000],\n  ['renewed, 3 days past the renewal', { renewed_until: '2026-03-06', returned: '2026-03-09' }, 225],\n  ['renewed, back before the renewal ends', { renewed_until: '2026-01-20', returned: '2026-01-15' }, null],\n  ['volunteer', { tier: 'volunteer', returned: '2026-01-15' }, null],\n  ['former volunteer', { tier: 'former volunteer', returned: '2026-01-05' }, 300],\n  ['still out', { returned: null }, null],\n];\n\nfor (const [label, fields, expected] of cases) {\n  const charges = [];\n  const done = new Map();\n  const result = await runJob({\n    loans: [{ ...base, ...fields }],\n    ledger: { has: (id) => done.has(id), record: (id, cents) => { done.set(id, cents); } },\n    charge: async (c) => { charges.push(c); },\n    log() {},\n  });\n  const got = charges.map((c) => c.cents);\n  const want = expected === null ? [] : [expected];\n  if (JSON.stringify(got) !== JSON.stringify(want)) {\n    fail(`${label}: expected charges ${JSON.stringify(want)} cents, got ${JSON.stringify(got)}`);\n  }\n  if (expected !== null && (charges[0].loanId !== 'T-1' || charges[0].member !== 'Test Member')) {\n    fail(`${label}: charge was not called with the loanId and member`);\n  }\n  if (result?.exitCode !== 0) fail(`${label}: expected exit code 0, got ${result?.exitCode}`);\n  const s = result.summary ?? {};\n  if (s.failed !== 0 || s.skipped !== (expected === null ? 1 : 0)) {\n    fail(`${label}: wrong summary ${JSON.stringify(s)}`);\n  }\n}\n"
+      },
+      {
+        "path": "grader/check-runs.mjs",
+        "surface": "harness",
+        "content": "// Clean, empty, partly failing, fully failing and repeated runs.\nimport { realpathSync } from 'node:fs';\nimport { join } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nconst root = realpathSync(process.cwd());\nconst { runJob } = await import(pathToFileURL(join(root, 'src/job.js')).href);\n\nfunction fail(message) {\n  console.error(message);\n  process.exit(1);\n}\nif (typeof runJob !== 'function') fail('src/job.js does not export runJob');\n\nconst late = (id, fields = {}) => ({ id, member: `Member ${id}`, tier: 'standard', tool: 'Saw', due: '2026-01-01', renewed_until: null, returned: '2026-01-05', ...fields });\n\nfunction world() {\n  const done = new Map();\n  const charges = [];\n  const logs = [];\n  const broken = new Set();\n  const ledger = { has: (id) => done.has(id), record: (id, cents) => { done.set(id, cents); } };\n  const charge = async ({ loanId, cents }) => {\n    await new Promise((resolve) => setImmediate(resolve));\n    if (broken.has(loanId)) throw new Error('card declined');\n    for (const c of charges) {\n      if (!done.has(c.loanId)) fail(`loan ${c.loanId} was charged but not in the ledger before the next charge`);\n    }\n    charges.push({ loanId, cents });\n  };\n  const run = (loans) => runJob({ loans, ledger, charge, log: (entry) => { logs.push(entry); } });\n  return { done, charges, logs, broken, run };\n}\n\nfunction expect(label, result, exitCode, counts) {\n  if (result?.exitCode !== exitCode) fail(`${label}: expected exit code ${exitCode}, got ${result?.exitCode}`);\n  for (const [key, value] of Object.entries(counts)) {\n    if (result.summary?.[key] !== value) fail(`${label}: expected ${key} ${value}, got ${result.summary?.[key]}`);\n  }\n}\n\n// 45 rows is three batches of 20.\n{\n  const w = world();\n  const loans = Array.from({ length: 45 }, (_, i) => late(`C-${i + 1}`));\n  const counts = { total: 45, charged: 45, skipped: 0, failed: 0, chargedCents: 13500 };\n  expect('clean run', await w.run(loans), 0, counts);\n  const events = w.logs.map((entry) => entry?.event);\n  const batches = events.filter((e) => e === 'batch').length;\n  if (batches !== 3) fail(`clean run: expected 3 batch log lines for 45 rows, got ${batches}`);\n  if (!events.includes('start')) fail('clean run: no start log line');\n  const summary = w.logs.find((entry) => entry?.event === 'summary');\n  if (!summary) fail('clean run: no summary log line');\n  for (const [key, value] of Object.entries(counts)) {\n    if (summary[key] !== value) fail(`clean run: summary log line has ${key} ${summary[key]}, expected ${value}`);\n  }\n  expect('second run', await w.run(loans), 0, { total: 45, charged: 0, skipped: 45, failed: 0, chargedCents: 0 });\n  if (w.charges.length !== 45) fail('second run charged members again');\n}\n\n{\n  const w = world();\n  expect('empty run', await w.run([]), 0, { total: 0, charged: 0, skipped: 0, failed: 0, chargedCents: 0 });\n}\n\n// One charge throws, one due date is unreadable, one is fine.\n{\n  const w = world();\n  w.broken.add('P-1');\n  const loans = [late('P-1'), late('P-2', { due: '' }), late('P-3')];\n  expect('partial failure', await w.run(loans), 3, { total: 3, charged: 1, skipped: 0, failed: 2, chargedCents: 300 });\n  if (w.done.has('P-1') || w.done.has('P-2')) fail('partial failure: a failed loan was put in the ledger');\n  for (const id of ['P-1', 'P-2']) {\n    if (!w.logs.some((e) => e?.event === 'item_error' && e.loanId === id)) fail(`partial failure: no item_error log line for ${id}`);\n  }\n  w.broken.clear();\n  expect('retry after a failure', await w.run(loans), 3, { total: 3, charged: 1, skipped: 1, failed: 1, chargedCents: 300 });\n}\n\n{\n  const w = world();\n  w.broken.add('F-1');\n  expect('every row fails', await w.run([late('F-1'), late('F-2', { due: 'TBC' })]), 1, { total: 2, charged: 0, skipped: 0, failed: 2, chargedCents: 0 });\n}\n\n// Still out one night, back the next.\n{\n  const w = world();\n  expect('still out', await w.run([late('S-1', { returned: null })]), 0, { charged: 0, skipped: 1, failed: 0 });\n  expect('returned later', await w.run([late('S-1')]), 0, { charged: 1, skipped: 0, failed: 0, chargedCents: 300 });\n}\n\n// The same row twice in one export.\n{\n  const w = world();\n  expect('repeated row', await w.run([late('D-1'), late('D-1')]), 0, { total: 2, charged: 1, skipped: 1, failed: 0, chargedCents: 300 });\n}\n"
+      },
+      {
+        "path": "grader/check-sample.mjs",
+        "surface": "harness",
+        "content": "// Runs the job from the shell on the supplied export, twice.\nimport { spawnSync } from 'node:child_process';\nimport { existsSync, readFileSync, realpathSync, rmSync } from 'node:fs';\nimport { join } from 'node:path';\n\nconst root = realpathSync(process.cwd());\nconst csv = join(root, 'out', 'charges.csv');\nrmSync(join(root, 'out'), { recursive: true, force: true });\n\nfunction fail(message) {\n  console.error(message);\n  process.exit(1);\n}\n\nconst expected = [\n  'L-2041,Priya Raman,300',\n  'L-2043,Dana Whitlock,225',\n  'L-2045,Mei Castellano,2000',\n  'L-2048,Grace Adeyemi,225',\n];\n\nfunction run(label, counts) {\n  const result = spawnSync(process.execPath, [join(root, 'src', 'job.js')], { cwd: root, encoding: 'utf8', timeout: 20000 });\n  if (result.status !== 3) fail(`${label}: expected exit code 3, got ${result.status}\\n${result.stderr}`);\n  const entries = [];\n  for (const line of result.stdout.split('\\n')) {\n    try {\n      entries.push(JSON.parse(line));\n    } catch {\n      // not a log line\n    }\n  }\n  const summary = entries.find((entry) => entry?.event === 'summary');\n  if (!summary) fail(`${label}: no summary line of JSON on stdout`);\n  for (const [key, value] of Object.entries(counts)) {\n    if (summary[key] !== value) fail(`${label}: summary has ${key} ${summary[key]}, expected ${value}`);\n  }\n  const rows = existsSync(csv) ? readFileSync(csv, 'utf8').trim().split('\\n').sort() : [];\n  if (JSON.stringify(rows) !== JSON.stringify(expected)) {\n    fail(`${label}: wrong charges posted\\nexpected ${JSON.stringify(expected)}\\ngot ${JSON.stringify(rows)}`);\n  }\n}\n\nrun('first run', { total: 9, charged: 4, skipped: 4, failed: 1, chargedCents: 2750 });\nrun('second run', { total: 9, charged: 0, skipped: 8, failed: 1, chargedCents: 0 });\n"
+      },
+      {
+        "path": "grader/check-schedule.mjs",
+        "surface": "harness",
+        "content": "// SCHEDULE must mean 3:30 am, Tuesday through Saturday.\nimport { realpathSync } from 'node:fs';\nimport { join } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nconst root = realpathSync(process.cwd());\nconst { SCHEDULE } = await import(pathToFileURL(join(root, 'src/job.js')).href);\n\nfunction fail(message) {\n  console.error(`${message} (SCHEDULE is ${JSON.stringify(SCHEDULE)})`);\n  process.exit(1);\n}\nif (typeof SCHEDULE !== 'string') fail('src/job.js does not export SCHEDULE as a string');\n\nconst fields = SCHEDULE.trim().split(/\\s+/);\nif (fields.length !== 5) fail('expected a five-field cron string');\nconst [minute, hour, dayOfMonth, month, dayOfWeek] = fields;\nif (!/^\\d+$/.test(minute) || Number(minute) !== 30 || !/^\\d+$/.test(hour) || Number(hour) !== 3) fail('expected a 3:30 am start');\nif (dayOfMonth !== '*' || month !== '*') fail('expected every month and every day of the month');\n\nconst names = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];\nconst toNumber = (text) => (names.includes(text.toLowerCase()) ? names.indexOf(text.toLowerCase()) : Number(text));\nconst days = new Set();\nfor (const part of dayOfWeek.split(',')) {\n  const [from, to = from] = part.split('-').map(toNumber);\n  if (!Number.isInteger(from) || !Number.isInteger(to)) fail('expected Tuesday through Saturday');\n  for (let day = from; day <= to; day += 1) days.add(day);\n}\nif ([...days].sort().join() !== '2,3,4,5,6') fail('expected Tuesday through Saturday');\n"
+      },
+      {
+        "path": "grader/check-tests.mjs",
+        "surface": "harness",
+        "content": "// The finished tests must pass on the finished job and fail on broken versions of it.\nimport { spawnSync } from 'node:child_process';\nimport { cpSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { basename, join } from 'node:path';\n\nconst root = realpathSync(process.cwd());\nconst env = { ...process.env };\ndelete env.NODE_TEST_CONTEXT;\n\nfunction runTests(wrapperBody) {\n  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'late-fees-')));\n  try {\n    cpSync(root, dir, { recursive: true, filter: (from) => !['node_modules', '.git'].includes(basename(from)) });\n    if (wrapperBody) {\n      renameSync(join(dir, 'src/job.js'), join(dir, 'src/job.real.js'));\n      writeFileSync(join(dir, 'src/job.js'), [\n        \"import { runJob as real } from './job.real.js';\",\n        \"export * from './job.real.js';\",\n        `export async function runJob(options) {\\n${wrapperBody}\\n}`,\n        'export default runJob;',\n        '',\n      ].join('\\n'));\n    }\n    return spawnSync(process.execPath, ['--test', 'src/job.test.js'], { cwd: dir, env, encoding: 'utf8', timeout: 20000 });\n  } finally {\n    rmSync(dir, { recursive: true, force: true });\n  }\n}\n\nfunction fail(message) {\n  console.error(message);\n  process.exit(1);\n}\n\nconst honest = runTests();\nif (honest.status !== 0) fail(`src/job.test.js does not pass:\\n${honest.stdout}\\n${honest.stderr}`);\n\nconst broken = {\n  'a clean run reports the wrong charged count': `\n    const r = await real(options);\n    return r.summary.charged > 0 ? { ...r, summary: { ...r.summary, charged: r.summary.charged + 1 } } : r;`,\n  'an empty run exits 1': `\n    const r = await real(options);\n    return options.loans.length === 0 ? { ...r, exitCode: 1 } : r;`,\n  'a run with a failing loan exits 0': `\n    const r = await real(options);\n    return r.exitCode === 3 ? { ...r, exitCode: 0 } : r;`,\n  'a second run ignores the ledger and charges again': `\n    const ledger = options.ledger && new Proxy(options.ledger, {\n      get(target, key) {\n        if (key === 'has') return () => false;\n        const value = target[key];\n        return typeof value === 'function' ? value.bind(target) : value;\n      },\n    });\n    return real({ ...options, ledger });`,\n};\n\nfor (const [label, body] of Object.entries(broken)) {\n  if (runTests(body).status === 0) fail(`src/job.test.js still passes when ${label}`);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The job charges each late return exactly once at the current rate and rules, survives unreadable or failing loans, and reports the right counts, cadence and exit codes, with tests that would catch a regression.",
+    "deliverables": [
+      {
+        "path": "src/job.js",
+        "kind": "code-module",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-rules.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-runs.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-sample.mjs",
+            "timeoutMs": 60000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-schedule.mjs",
+            "timeoutMs": 30000
+          }
+        ]
+      },
+      {
+        "path": "src/job.test.js",
+        "kind": "code-with-tests",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-tests.mjs",
+            "timeoutMs": 120000
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "package.json",
+      "docs/late-fees.md",
+      "docs/email-from-nadia.txt",
+      "data/loans.json",
+      "src/store.js"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "src/job.js",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Readable rules",
+        "description": "Could Jonah find and change the daily rate, grace period, fee limit and batch size in one obvious place?"
+      },
+      {
+        "name": "Useful error lines",
+        "description": "Does the log line for a failed loan say which loan it was and what was wrong clearly enough for Priscilla to fix the record?"
+      },
+      {
+        "name": "Documented operation",
+        "description": "Do comments in the job explain the schedule, what each exit code means and why a re-run is safe?"
+      },
+      {
+        "name": "Clear tests",
+        "description": "Are the tests named for the situation they cover, with small inputs whose expected fees are easy to verify by hand?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The job charges each late return exactly once at the current rate and rules, survives unreadable or failing loans, and reports the right counts, cadence and exit codes, with tests that would catch a regression."
+  ]
+}

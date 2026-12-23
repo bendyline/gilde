@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Merge bike shop stock with supplier prices",
+  "objective": "One row for each of the ten parts the shop still carries, with stock added across both locations, the Tillmar price in effect on the order date, and blanks where Tillmar gives nothing.",
+  "tags": [
+    "data"
+  ],
+  "prompt": "I'm putting together our February order and need our stock count and Tillmar's price list in one table. Both files are in source/, along with a note from Dana, who did the count. Please make data/merged.csv with one row for each part we still carry and these columns: part_no, description, on_hand, reorder_at, unit_cost, lead_days.",
+  "setup": {
+    "projectName": "Merge bike shop stock with supplier prices",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "source/stock_count.csv",
+        "surface": "workspace",
+        "content": "part_no,description,location,on_hand,reorder_at\nBR-0041,\"Brake pads, road\",Shop floor,14,20\nBR-0410,\"Brake pads, disc\",Shop floor,9,12\nCH-0118,\"Chain, 11-speed\",Shop floor,6,10\nCH-0128,\"Chain, 12-speed\",Shop floor,4,8\nTU-0700,\"Tube, 700x25-32\",Shop floor,31,40\nTU-0026,\"Tube, 26x1.95\",Shop floor,12,10\nCB-0205,\"Shift cable, 2.1 m\",Shop floor,17,15\nGR-0033,\"Bar tape, cork\",Shop floor,7,6\nPD-0090,\"Pedals, flat\",Shop floor,3,4\nLT-0012,\"Light set, USB\",Shop floor,0,5\nSD-0007,\"Saddle, touring\",Shop floor,2,2\nBR-0041,\"Brake pads, road\",Basement,22,20\nch-0118 ,\"Chain, 11-speed\",Basement,5,10\nTU-0700,\"Tube, 700x25-32\",Basement,48,40\n"
+      },
+      {
+        "path": "source/tillmar_price_list.csv",
+        "surface": "workspace",
+        "content": "Item No,Description,Unit Price,Lead Days,Effective\nBR41,ROAD BRAKE PAD PR,$6.40,7,10/01/2026\nBR41,ROAD BRAKE PAD PR,$6.85,5,01/04/2027\nBR410,DISC BRAKE PAD PR,$11.20,7,10/01/2026\nCB205,CABLE SHIFT 2100MM,$2.25,6,10/01/2026\nCH118,CHAIN 11SP 118L,$18.90,4,10/01/2026\nCH118,CHAIN 11SP 118L,$19.75,4,03/01/2027\nCH128,CHAIN 12SP 126L,$27.50,4,10/01/2026\nGR33,TAPE CORK BLK,$8.40,,10/01/2026\nHL300,HELMET ADULT M/L,$31.00,8,10/01/2026\nLT12,LIGHT SET F/R USB,$14.00,10,10/01/2026\nSD7,SADDLE TOURING BRN,$22.00,9,10/01/2026\nTU26,TUBE 26X1.95 SV,$3.60,3,10/01/2026\nTU27,TUBE 27X1-1/4 SV,$3.55,3,10/01/2026\nTU700,TUBE 700X25-32 PV,$3.15,3,10/01/2026\nTU700,TUBE 700X25-32 PV,$3.35,3,01/04/2027\n"
+      },
+      {
+        "path": "source/note_from_dana.txt",
+        "surface": "workspace",
+        "content": "From: Dana Okafor <dana@pinestreetcycles.example.com>\nDate: Tuesday, February 2, 2027\nSubject: Stock count and the Tillmar list\n\nHi,\n\nThe count is done. A few things before you put it next to Tillmar's list:\n\n- I counted the shop floor and the basement separately, so some parts are on two lines. For ordering we only care how many we have altogether. The reorder level is for the part as a whole, not for each location.\n- I miscounted the 700c tubes in the basement. I went back down this morning and there are 38, not 48. The file still has the old number.\n- Tillmar drops the dash and the zeros in front, so our BR-0041 is their BR41. Keep our part numbers and our descriptions. Theirs are hard to read.\n- Tillmar lists a part again when its price changes. The order goes in on Monday, February 8, so use whatever is in effect that day.\n- We've stopped carrying the touring saddle (SD-0007). Leave it off. The USB light set is at zero, but we do still carry it.\n- Where Tillmar's list doesn't give a price or a lead time, leave the cell blank and I'll call them.\n\nThanks,\nDana\n"
+      },
+      {
+        "path": "grader/check-rows.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nfunction parse(text) {\n  const t = text.replace(/^\\uFEFF/, '');\n  const rows = [];\n  let row = [], cell = '', quoted = false;\n  for (let i = 0; i < t.length; i++) {\n    const c = t[i];\n    if (quoted) {\n      if (c !== '\"') cell += c;\n      else if (t[i + 1] === '\"') { cell += '\"'; i++; }\n      else quoted = false;\n    } else if (c === '\"') quoted = true;\n    else if (c === ',') { row.push(cell); cell = ''; }\n    else if (c === '\\n') { row.push(cell); rows.push(row); row = []; cell = ''; }\n    else if (c !== '\\r') cell += c;\n  }\n  if (cell || row.length) { row.push(cell); rows.push(row); }\n  return rows.filter(r => r.some(x => x.trim()));\n}\n\nconst want = ['BR-0041', 'BR-0410', 'CH-0118', 'CH-0128', 'TU-0700', 'TU-0026', 'CB-0205', 'GR-0033', 'PD-0090', 'LT-0012'];\nconst rows = parse(readFileSync('data/merged.csv', 'utf8'));\nconst at = rows[0].map(h => h.trim().toLowerCase()).indexOf('part_no');\nconst errors = [];\nif (at < 0) errors.push('no part_no column');\nelse {\n  const got = rows.slice(1).map(r => (r[at] || '').trim().toUpperCase());\n  for (const p of want) {\n    const n = got.filter(g => g === p).length;\n    if (n !== 1) errors.push(`${p} appears ${n} times, expected once`);\n  }\n  for (const g of new Set(got)) if (!want.includes(g)) errors.push(`unexpected part \"${g}\"`);\n}\nif (errors.length) { console.error(errors.join('\\n')); process.exit(1); }\n"
+      },
+      {
+        "path": "grader/check-values.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nfunction parse(text) {\n  const t = text.replace(/^\\uFEFF/, '');\n  const rows = [];\n  let row = [], cell = '', quoted = false;\n  for (let i = 0; i < t.length; i++) {\n    const c = t[i];\n    if (quoted) {\n      if (c !== '\"') cell += c;\n      else if (t[i + 1] === '\"') { cell += '\"'; i++; }\n      else quoted = false;\n    } else if (c === '\"') quoted = true;\n    else if (c === ',') { row.push(cell); cell = ''; }\n    else if (c === '\\n') { row.push(cell); rows.push(row); row = []; cell = ''; }\n    else if (c !== '\\r') cell += c;\n  }\n  if (cell || row.length) { row.push(cell); rows.push(row); }\n  return rows.filter(r => r.some(x => x.trim()));\n}\n\n// description, on_hand, reorder_at, unit_cost, lead_days (null = must be blank)\nconst want = {\n  'BR-0041': ['Brake pads, road', 36, 20, 6.85, 5],\n  'BR-0410': ['Brake pads, disc', 9, 12, 11.2, 7],\n  'CH-0118': ['Chain, 11-speed', 11, 10, 18.9, 4],\n  'CH-0128': ['Chain, 12-speed', 4, 8, 27.5, 4],\n  'TU-0700': ['Tube, 700x25-32', 69, 40, 3.35, 3],\n  'TU-0026': ['Tube, 26x1.95', 12, 10, 3.6, 3],\n  'CB-0205': ['Shift cable, 2.1 m', 17, 15, 2.25, 6],\n  'GR-0033': ['Bar tape, cork', 7, 6, 8.4, null],\n  'PD-0090': ['Pedals, flat', 3, 4, null, null],\n  'LT-0012': ['Light set, USB', 0, 5, 14, 10],\n};\nconst cols = ['description', 'on_hand', 'reorder_at', 'unit_cost', 'lead_days'];\nconst text = s => s.trim().toLowerCase().replace(/\\s+/g, ' ');\nconst number = s => {\n  const n = s.replace(/usd|days?|[$,\\s]/gi, '');\n  return n === '' ? NaN : Number(n);\n};\n\nconst rows = parse(readFileSync('data/merged.csv', 'utf8'));\nconst head = rows[0].map(h => h.trim().toLowerCase());\nconst errors = [];\nfor (const c of ['part_no', ...cols]) if (!head.includes(c)) errors.push(`no ${c} column`);\nif (!errors.length) {\n  for (const [part, values] of Object.entries(want)) {\n    const row = rows.slice(1).find(r => (r[head.indexOf('part_no')] || '').trim().toUpperCase() === part);\n    if (!row) { errors.push(`${part} is missing`); continue; }\n    cols.forEach((c, i) => {\n      const got = row[head.indexOf(c)] || '';\n      const w = values[i];\n      const ok = w === null ? got.trim() === ''\n        : typeof w === 'string' ? text(got) === text(w)\n        : Math.abs(number(got) - w) < 0.001;\n      if (!ok) errors.push(`${part} ${c}: got \"${got}\", expected ${w === null ? 'blank' : w}`);\n    });\n  }\n}\nif (errors.length) { console.error(errors.join('\\n')); process.exit(1); }\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "One row for each of the ten parts the shop still carries, with stock added across both locations, the Tillmar price in effect on the order date, and blanks where Tillmar gives nothing.",
+    "deliverables": [
+      {
+        "path": "data/merged.csv",
+        "kind": "data-file",
+        "checks": [
+          {
+            "kind": "csvShape",
+            "file": "data/merged.csv",
+            "requiredColumns": [
+              "part_no",
+              "description",
+              "on_hand",
+              "reorder_at",
+              "unit_cost",
+              "lead_days"
+            ],
+            "minRows": 10
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-rows.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-values.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "contains",
+            "file": "data/merged.csv",
+            "pattern": "^(?=.*\\bBR-0041\\b)(?=.*\\b6\\.85\\b).*$",
+            "flags": "im",
+            "label": "BR-0041 has the January price, 6.85"
+          },
+          {
+            "kind": "contains",
+            "file": "data/merged.csv",
+            "pattern": "^(?=.*\\bCH-0118\\b)(?=.*\\b18\\.90?\\b).*$",
+            "flags": "im",
+            "label": "CH-0118 has the price in effect on February 8, 18.90"
+          },
+          {
+            "kind": "contains",
+            "file": "data/merged.csv",
+            "pattern": "^(?=.*\\bTU-0700\\b)(?=.*\\b69\\b).*$",
+            "flags": "im",
+            "label": "TU-0700 stock uses the basement recount, 69 in all"
+          },
+          {
+            "kind": "notContains",
+            "file": "data/merged.csv",
+            "pattern": "\\b(?:HL-?0*300|TU-?0*27)\\b",
+            "flags": "i",
+            "label": "No parts that only Tillmar lists"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "source/stock_count.csv",
+      "source/tillmar_price_list.csv",
+      "source/note_from_dana.txt"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "data/merged.csv",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Ready to order from",
+        "description": "Could the shop compare on_hand with reorder_at and see the cost of every part without cleaning up the file first?"
+      },
+      {
+        "name": "Consistent formatting",
+        "description": "Are part numbers, prices and lead times each written the same way in every row?"
+      },
+      {
+        "name": "Gaps easy to spot",
+        "description": "Are the missing Tillmar prices and lead times plainly empty, so Dana can see which parts to call about?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "One row for each of the ten parts the shop still carries, with stock added across both locations, the Tillmar price in effect on the order date, and blanks where Tillmar gives nothing."
+  ]
+}

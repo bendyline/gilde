@@ -1,0 +1,154 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Parcel room gRPC service",
+  "objective": "The service implements all five calls with the right streaming kinds, the updated fee and import rules from the follow-up email, and the exact status code for each error, with passing client tests.",
+  "tags": [
+    "code"
+  ],
+  "prompt": "Please build the gRPC service our front desk app will use to track parcels at Tamsin Court. The write-up is in docs/parcel-room.md, and Priya's follow-up is in docs/email-priya.md. This machine can't reach npm, so use the little gRPC kit in lib/grpc-lite.js as it is. I need the contract in src/parcels.proto, the server in src/server.js, and tests in src/server.test.js that call the running service.",
+  "setup": {
+    "projectName": "Parcel room gRPC service",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "package.json",
+        "surface": "workspace",
+        "content": "{\n  \"name\": \"parcel-room\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"node --test src/server.test.js\" }\n}\n"
+      },
+      {
+        "path": "docs/parcel-room.md",
+        "surface": "workspace",
+        "content": "# Parcel room service (Owen, February 2)\n\nService name: `ParcelRoom`. Keep everything in memory. `src/server.js` exports `startServer(port)`, which resolves to `{ port, close }`. Port 0 picks a free one, and each start begins empty.\n\n## Calls\n\n- `CheckIn`: takes tracking_code, unit, size, arrived_on. Returns the parcel.\n- `GetParcel`: takes tracking_code. Returns the parcel.\n- `Collect`: takes tracking_code, collected_on. Marks the parcel collected and returns it with its fee.\n- `ListWaiting`: takes unit. The desk screen draws parcels one by one as they arrive from the server, oldest arrival first, ties by tracking code. Only parcels still in the room.\n- `ImportScans`: the handheld sends scans one at a time (same fields as CheckIn) and gets one summary when it finishes: accepted, duplicates, rejected. Stop at the first bad scan.\n\nA parcel has tracking_code, unit, size, arrived_on, collected, fee_cents (0 until collected). Use these field names. Dates are YYYY-MM-DD strings. Size is an enum: SIZE_UNSPECIFIED, SMALL, MEDIUM, LARGE.\n\nUnits are stored in upper case, so 4b and 4B are the same apartment. 4B and 14B are not.\n\n## Fee\n\nCount days from arrival to collection. The first 3 days are free, then 100 cents a day. LARGE pays double.\n\n## Errors\n\n- Blank tracking code or unit, size missing or unknown, a date that isn't real, or collection before arrival: INVALID_ARGUMENT\n- Unknown tracking code: NOT_FOUND\n- Tracking code already checked in, even if since collected: ALREADY_EXISTS\n- Collecting a parcel twice: FAILED_PRECONDITION\n- A unit with nothing waiting is not an error, just an empty list.\n"
+      },
+      {
+        "path": "docs/email-priya.md",
+        "surface": "workspace",
+        "content": "From: Priya Raman <priya@example.com>\nTo: Owen Hale <owen@example.com>\nDate: February 19\nSubject: Re: Parcel room service\n\nHi Owen,\n\nThe residents' board met last night and changed the fee. It's now 5 free days, then 75 cents a day. LARGE still pays double. Nobody pays more than $15.00 for one parcel, and that limit is on the final amount, LARGE included.\n\nAlso, please don't stop an import at a bad scan. The handheld can't resume, so we lost half a van last week. Count the bad one as rejected, count a repeat as a duplicate, and carry on with the rest.\n\nEverything else in your write-up is fine.\n\nPriya\n"
+      },
+      {
+        "path": "lib/grpc-lite.js",
+        "surface": "workspace",
+        "content": "// grpc-lite: gRPC over HTTP/2 with the JSON codec. No packages needed.\n// Handlers, one per rpc, keyed by rpc name:\n//   single reply:  async (call) => reply\n//   reply stream:  async function* (call) { yield reply; }\n// call.request is the message; for a client stream, loop over call.messages\n// with for await. call.cancelled turns true once the caller cancels or its\n// deadline passes. To fail: throw new RpcError(status.X, 'why').\n// Client: connect(load(file), port).call('Rpc', message, { deadlineMs })\n// Pass an array for a client stream; a reply stream resolves to an array.\n// Errors reject with .code and .details. Field names are as in the .proto and\n// enum values are their names. Declare messages and enums at top level.\nimport http2 from 'node:http2';\nimport { readFileSync } from 'node:fs';\n\nexport const status = {\n  OK: 0, CANCELLED: 1, UNKNOWN: 2, INVALID_ARGUMENT: 3, DEADLINE_EXCEEDED: 4, NOT_FOUND: 5,\n  ALREADY_EXISTS: 6, FAILED_PRECONDITION: 9, UNIMPLEMENTED: 12, INTERNAL: 13, UNAVAILABLE: 14,\n};\n\nexport class RpcError extends Error {\n  constructor(code, details) {\n    super(details);\n    Object.assign(this, { code, details });\n  }\n}\n\nexport function load(file) {\n  const text = readFileSync(file, 'utf8').replace(/\\/\\*[\\s\\S]*?\\*\\/|\\/\\/.*$/gm, '');\n  const base = (t) => t.split('.').pop();\n  const def = { service: text.match(/\\bservice\\s+(\\w+)/)?.[1], messages: {}, enums: {}, methods: {} };\n  for (const [, name, body] of text.matchAll(/\\benum\\s+(\\w+)\\s*\\{([^}]*)\\}/g))\n    def.enums[name] = [...body.matchAll(/(\\w+)\\s*=\\s*\\d+/g)].map((m) => m[1]);\n  for (const [, name, body] of text.matchAll(/\\bmessage\\s+(\\w+)\\s*\\{([^}]*)\\}/g)) {\n    const fields = [...body.matchAll(/(repeated\\s+)?([\\w.]+)\\s+(\\w+)\\s*=\\s*(\\d+)/g)]\n      .map((m) => ({ repeated: !!m[1], type: base(m[2]), name: m[3], number: m[4] }));\n    if (new Set(fields.map((f) => f.number)).size < fields.length) throw new Error(`${name} reuses a field number`);\n    def.messages[name] = fields;\n  }\n  const rpc = /\\brpc\\s+(\\w+)\\s*\\(\\s*(stream\\s+)?([\\w.]+)\\s*\\)\\s*returns\\s*\\(\\s*(stream\\s+)?([\\w.]+)\\s*\\)/g;\n  for (const [, name, cs, input, ss, output] of text.matchAll(rpc)) {\n    def.methods[name] = { clientStream: !!cs, serverStream: !!ss, input: base(input), output: base(output) };\n    for (const t of [input, output]) if (!def.messages[base(t)]) throw new Error(`unknown message ${t}`);\n  }\n  return def;\n}\n\nfunction shape(def, type, msg) {\n  const out = {};\n  for (const f of def.messages[type]) {\n    const nested = def.messages[f.type];\n    const one = (v) => (nested && v ? shape(def, f.type, v) : v);\n    const zero = def.enums[f.type]?.[0] ?? { string: '', bool: false }[f.type] ?? (nested ? null : 0);\n    out[f.name] = f.repeated ? (msg?.[f.name] ?? []).map(one) : one(msg?.[f.name] ?? zero);\n  }\n  return out;\n}\n\nfunction frame(def, type, msg) {\n  const body = Buffer.from(JSON.stringify(shape(def, type, msg)));\n  const head = Buffer.alloc(5);\n  head.writeUInt32BE(body.length, 1);\n  return Buffer.concat([head, body]);\n}\n\nasync function* read(def, type, chunks) {\n  let buf = Buffer.alloc(0);\n  for await (const chunk of chunks) {\n    buf = Buffer.concat([buf, chunk]);\n    while (buf.length >= 5 && buf.length >= 5 + buf.readUInt32BE(1)) {\n      const end = 5 + buf.readUInt32BE(1);\n      yield shape(def, type, JSON.parse(buf.subarray(5, end).toString()));\n      buf = buf.subarray(end);\n    }\n  }\n}\n\nexport async function serve(def, handlers, port = 0) {\n  for (const name in def.methods) if (!handlers[name]) throw new Error(`no handler for ${name}`);\n  const server = http2.createServer();\n  const sessions = new Set();\n  server.on('session', (s) => sessions.add(s.on('close', () => sessions.delete(s))));\n  server.on('stream', async (stream, headers) => {\n    const name = headers[':path'].split('/').pop();\n    const method = def.methods[name];\n    const call = { cancelled: false };\n    let end = { 'grpc-status': '0' };\n    stream.on('error', () => {});\n    stream.on('close', () => { call.cancelled = true; });\n    stream.on('wantTrailers', () => stream.sendTrailers(end));\n    stream.respond({ ':status': 200, 'content-type': 'application/grpc+json' }, { waitForTrailers: true });\n    try {\n      if (!method) throw new RpcError(status.UNIMPLEMENTED, `no rpc ${name}`);\n      const messages = read(def, method.input, stream.iterator({ destroyOnReturn: false }));\n      if (method.clientStream) call.messages = messages;\n      else for await (const m of messages) call.request = m;\n      const out = await handlers[name](call);\n      for await (const m of method.serverStream ? out : [out]) {\n        if (call.cancelled) break;\n        stream.write(frame(def, method.output, m));\n      }\n    } catch (e) {\n      const code = Number.isInteger(e.code) ? e.code : status.UNKNOWN;\n      end = { 'grpc-status': String(code), 'grpc-message': encodeURIComponent(e.message) };\n    }\n    if (!stream.destroyed) stream.end();\n  });\n  await new Promise((ok, no) => server.on('error', no).listen(port, '127.0.0.1', ok));\n  const close = () => new Promise((ok) => {\n    server.close(() => ok());\n    for (const s of sessions) s.destroy();\n  });\n  return { port: server.address().port, close };\n}\n\nexport function connect(def, port) {\n  const session = http2.connect(`http://127.0.0.1:${port}`);\n  session.on('error', () => {});\n  const call = (name, input, { deadlineMs } = {}) => new Promise((resolve, reject) => {\n    const method = def.methods[name];\n    const stream = session.request({ ':method': 'POST', ':path': `/${def.service}/${name}`, te: 'trailers' });\n    const chunks = [];\n    let end = {};\n    const timer = deadlineMs && setTimeout(() => {\n      reject(new RpcError(status.DEADLINE_EXCEEDED, 'deadline passed'));\n      stream.close(http2.constants.NGHTTP2_CANCEL);\n    }, deadlineMs);\n    stream.on('data', (c) => chunks.push(c));\n    stream.on('trailers', (t) => { end = t; });\n    stream.on('error', () => {});\n    stream.on('close', async () => {\n      clearTimeout(timer);\n      const code = Number(end['grpc-status'] ?? status.UNAVAILABLE);\n      if (code) return reject(new RpcError(code, decodeURIComponent(end['grpc-message'] ?? 'connection lost')));\n      const replies = [];\n      for await (const m of read(def, method.output, chunks)) replies.push(m);\n      resolve(method.serverStream ? replies : replies[0]);\n    });\n    for (const m of method.clientStream ? input : [input]) stream.write(frame(def, method.input, m));\n    stream.end();\n  });\n  return { call, close: () => session.close() };\n}\n"
+      },
+      {
+        "path": "grader/check-service.mjs",
+        "surface": "harness",
+        "content": "import assert from 'node:assert/strict';\nimport { spawnSync } from 'node:child_process';\nimport { resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nconst use = (p) => import(pathToFileURL(resolve(p)));\ntry {\n  const { load, connect, status } = await use('lib/grpc-lite.js');\n  const { startServer } = await use('src/server.js');\n  const def = load('src/parcels.proto');\n  const server = await startServer(0);\n  const client = connect(def, server.port);\n  const rpc = (name, msg) => client.call(name, msg, { deadlineMs: 5000 });\n  const scan = (tracking_code, unit, size, arrived_on) => ({ tracking_code, unit, size, arrived_on });\n  const fails = async (want, name, msg) => {\n    const got = await rpc(name, msg).then(() => 0, (e) => e.code);\n    assert.equal(got, status[want], `${name} ${JSON.stringify(msg)}: want ${want}, got status ${got}`);\n  };\n  const collect = (tracking_code, collected_on) => rpc('Collect', { tracking_code, collected_on });\n\n  const kinds = { CheckIn: '00', GetParcel: '00', Collect: '00', ListWaiting: '01', ImportScans: '10' };\n  for (const [name, want] of Object.entries(kinds)) {\n    const m = def.methods[name];\n    assert.ok(m, `rpc ${name} is missing`);\n    assert.equal(`${+m.clientStream}${+m.serverStream}`, want, `${name} has the wrong streaming kind`);\n  }\n\n  const a = scan('A1', '4b', 'SMALL', '2026-03-02');\n  const stored = { ...a, unit: '4B', collected: false, fee_cents: 0 };\n  const has = (got, want, label) => {\n    for (const k in want) assert.equal(got?.[k], want[k], `${label}: wrong ${k}`);\n  };\n  has(await rpc('CheckIn', a), stored, 'CheckIn');\n  has(await rpc('GetParcel', { tracking_code: 'A1' }), stored, 'GetParcel');\n\n  await fails('ALREADY_EXISTS', 'CheckIn', a);\n  await fails('NOT_FOUND', 'GetParcel', { tracking_code: 'NOPE' });\n  await fails('NOT_FOUND', 'Collect', { tracking_code: 'NOPE', collected_on: '2026-03-03' });\n  for (const bad of [\n    scan('', '4B', 'SMALL', '2026-03-02'), scan('X', '', 'SMALL', '2026-03-02'),\n    scan('X', '4B', undefined, '2026-03-02'), scan('X', '4B', 'HUGE', '2026-03-02'),\n    scan('X', '4B', 'SMALL', '2026-02-30'), scan('X', '4B', 'SMALL', 'soon'),\n  ]) await fails('INVALID_ARGUMENT', 'CheckIn', bad);\n  await fails('INVALID_ARGUMENT', 'ListWaiting', { unit: '' });\n  await fails('INVALID_ARGUMENT', 'Collect', { tracking_code: 'A1', collected_on: '2026-03-01' });\n\n  const summary = await rpc('ImportScans', [\n    scan('C3', '4B', 'SMALL', '2026-03-01'), scan('BAD', '4B', 'SMALL', '2026-13-01'), a,\n    scan('B2', '4b', 'LARGE', '2026-03-01'), scan('D4', '14B', 'SMALL', '2026-03-01'),\n  ]);\n  has(summary, { accepted: 3, duplicates: 1, rejected: 1 }, 'ImportScans');\n  const waiting = async (unit) => (await rpc('ListWaiting', { unit })).map((p) => p.tracking_code).join();\n  assert.equal(await waiting('4b'), 'B2,C3,A1', 'ListWaiting 4b: wrong parcels or order');\n  assert.equal(await waiting('7F'), '', 'ListWaiting for an empty unit should be empty');\n\n  has(await collect('A1', '2026-03-10'), { collected: true, fee_cents: 225 }, 'Collect after 8 days');\n  assert.equal(await waiting('4B'), 'B2,C3', 'ListWaiting must leave out collected parcels');\n  await fails('FAILED_PRECONDITION', 'Collect', { tracking_code: 'A1', collected_on: '2026-03-20' });\n  await fails('ALREADY_EXISTS', 'CheckIn', a);\n  has(await rpc('GetParcel', { tracking_code: 'A1' }), { collected: true, fee_cents: 225 }, 'GetParcel after Collect');\n\n  for (const [id, size, to, fee] of [\n    ['F1', 'SMALL', '2026-01-06', 0], ['F2', 'MEDIUM', '2026-01-07', 75], ['F3', 'LARGE', '2026-01-07', 150],\n    ['F4', 'LARGE', '2026-01-20', 1500], ['F5', 'SMALL', '2026-02-10', 1500],\n  ]) {\n    await rpc('CheckIn', scan(id, '9C', size, '2026-01-01'));\n    has(await collect(id, to), { fee_cents: fee }, `${size} from 2026-01-01 to ${to}`);\n  }\n  client.close();\n  await server.close();\n\n  const env = { ...process.env };\n  delete env.NODE_TEST_CONTEXT;\n  const run = spawnSync(process.execPath, ['--test', 'src/server.test.js'], { encoding: 'utf8', timeout: 40000, env });\n  assert.equal(run.status, 0, `src/server.test.js does not pass:\\n${String(run.stdout).slice(-1500)}`);\n  process.exit(0);\n} catch (e) {\n  console.error(e.message);\n  process.exit(1);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The service implements all five calls with the right streaming kinds, the updated fee and import rules from the follow-up email, and the exact status code for each error, with passing client tests.",
+    "deliverables": [
+      {
+        "path": "src/server.js",
+        "kind": "code-module",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-service.mjs",
+            "timeoutMs": 90000
+          }
+        ]
+      },
+      {
+        "path": "src/parcels.proto",
+        "kind": "generic-file",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "src/parcels.proto",
+            "pattern": "rpc\\s+ListWaiting\\s*\\(\\s*[\\w.]+\\s*\\)\\s*returns\\s*\\(\\s*stream\\s",
+            "label": "ListWaiting streams parcels from the server"
+          },
+          {
+            "kind": "contains",
+            "file": "src/parcels.proto",
+            "pattern": "rpc\\s+ImportScans\\s*\\(\\s*stream\\s+[\\w.]+\\s*\\)\\s*returns\\s*\\(\\s*(?!stream\\s)[\\w.]+\\s*\\)",
+            "label": "ImportScans takes a client stream and returns one summary"
+          },
+          {
+            "kind": "contains",
+            "file": "src/parcels.proto",
+            "pattern": "enum\\s+\\w+\\s*\\{[^}]*\\bLARGE\\s*=\\s*\\d+",
+            "label": "Size is an enum that includes LARGE"
+          }
+        ]
+      },
+      {
+        "path": "src/server.test.js",
+        "kind": "code-with-tests",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "src/server.test.js",
+            "pattern": "NOT_FOUND|\\bcode\\b[^\\n]{0,20}\\b5\\b|[,(]\\s*5\\s*[,)]",
+            "label": "Tests cover the unknown parcel status"
+          },
+          {
+            "kind": "contains",
+            "file": "src/server.test.js",
+            "pattern": "ALREADY_EXISTS|\\bcode\\b[^\\n]{0,20}\\b6\\b|[,(]\\s*6\\s*[,)]",
+            "label": "Tests cover the duplicate check-in status"
+          },
+          {
+            "kind": "contains",
+            "file": "src/server.test.js",
+            "pattern": "FAILED_PRECONDITION|\\bcode\\b[^\\n]{0,20}\\b9\\b|[,(]\\s*9\\s*[,)]",
+            "label": "Tests cover the collected-twice status"
+          },
+          {
+            "kind": "contains",
+            "file": "src/server.test.js",
+            "pattern": "INVALID_ARGUMENT|\\bcode\\b[^\\n]{0,20}\\b3\\b|[,(]\\s*3\\s*[,)]",
+            "label": "Tests cover the bad input status"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "package.json",
+      "docs/parcel-room.md",
+      "docs/email-priya.md",
+      "lib/grpc-lite.js"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "src/server.js",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Useful error messages",
+        "description": "Does each error's detail text tell the front desk what was wrong, such as which field or tracking code, rather than only repeating the status name?"
+      },
+      {
+        "name": "Tests pin the new rules",
+        "description": "Do the tests check the current fee, including the $15.00 limit on a LARGE parcel, and an import that carries on past a bad scan?"
+      },
+      {
+        "name": "Stops when cancelled",
+        "description": "Do the streaming handlers stop work once the call is cancelled or its deadline passes?"
+      },
+      {
+        "name": "Easy to change",
+        "description": "Are the free days, daily rate and fee limit named in one place so the next board decision is a simple edit?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The service implements all five calls with the right streaming kinds, the updated fee and import rules from the follow-up email, and the exact status code for each error, with passing client tests."
+  ]
+}

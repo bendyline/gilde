@@ -1,0 +1,464 @@
+{
+  "id": "receipt-intake",
+  "name": "Receipt Intake",
+  "description": "Empty the shoebox inbox properly: every waiting receipt becomes a dated, categorized ledger entry that names its source file, likely duplicates get flagged instead of double-counted, and the genuinely ambiguous ones become owner questions instead of guesses. Locks the intake rules FIRST, then works the inbox receipt by receipt, then reports the totals and the question list — the year-round habit that makes April an afternoon. Use for receipt intake, emptying the receipt inbox, 'get these into the ledger', and monthly shoebox catch-ups.",
+  "entryStepId": "scope",
+  "triggers": [
+    "process the receipt inbox",
+    "get these receipts into the ledger",
+    "empty the shoebox",
+    "log this month's receipts",
+    "receipt intake"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "Every receipt waiting in the inbox ends up as a sourced ledger entry, a flagged likely duplicate, or a question for the owner, with nothing guessed or counted twice. A short report gives the counts, totals by category and the question list.",
+    "inputs": [
+      {
+        "path": "inbox",
+        "required": true
+      },
+      {
+        "path": "ledger.json",
+        "required": true
+      }
+    ],
+    "deliverables": [
+      {
+        "id": "report",
+        "path": "{{workPath}}/report.md",
+        "artifact": true,
+        "kind": "markdown-report",
+        "description": "The intake report: headline counts, totals entered this run by category, every owner question with its receipt and candidate answers, and anything that looked off"
+      },
+      {
+        "id": "ledger",
+        "path": "ledger.json",
+        "kind": "json",
+        "description": "The office ledger with one new entry per clear receipt, recorded through the project's ledger capabilities in the shape existing entries use"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "report-written",
+        "kind": "acceptance",
+        "text": "The report is a complete Markdown document with at least one heading",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/report.md",
+            "bytes": 500,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/report.md",
+            "pattern": "(?:^|\\n)#{1,6}\\s+\\S",
+            "flags": "i",
+            "label": "at least one markdown heading",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "report-covers",
+        "kind": "acceptance",
+        "text": "It opens with how many receipts came in, were entered, were flagged as a likely \"duplicate\", or became a \"question\" (say so if none), then gives the \"total\" entered by category",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/report.md",
+            "pattern": "duplicate|flagged|already (?:in|entered|recorded)",
+            "flags": "i",
+            "label": "the likely duplicates, or that there were none",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/report.md",
+            "pattern": "question|unclear|ambiguous|your call|need(?:s)? your",
+            "flags": "i",
+            "label": "the owner questions, or that there were none",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/report.md",
+            "pattern": "total|amount|\\bsum\\b|categor",
+            "flags": "i",
+            "label": "the totals entered by category",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "ledger-valid",
+        "kind": "acceptance",
+        "text": "ledger.json is still valid JSON after the new entries are recorded",
+        "checks": [
+          {
+            "kind": "sniff",
+            "file": "ledger.json",
+            "sniff": "json-valid"
+          }
+        ]
+      },
+      {
+        "id": "all-accounted",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Every receipt in inbox/ is accounted for exactly once: one ledger entry, a duplicate flag, or an owner question",
+        "judge": {
+          "rubric": "Is every receipt in inbox/ accounted for exactly once, as a ledger entry, a duplicate flag or an owner question?"
+        }
+      },
+      {
+        "id": "no-double-entry",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "A receipt matching an existing entry on vendor, date and amount is flagged as a likely duplicate and never entered again",
+        "judge": {
+          "rubric": "Is every receipt that matches an existing entry on vendor, date and amount flagged in the report and left out of the new ledger entries?"
+        }
+      },
+      {
+        "id": "no-guessing",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "A receipt whose category is genuinely unclear is not entered; the report lists it as an owner question naming the receipt and the best two candidate categories",
+        "judge": {
+          "rubric": "Is every receipt with a genuinely unclear category left out of the ledger and listed as a question with its receipt and two candidate categories?"
+        }
+      },
+      {
+        "id": "workspace-untouched",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Apart from the new ledger entries, workspace files stay untouched, including the receipt notes in inbox/",
+        "judge": {
+          "rubric": "Are the new ledger entries the only change to the workspace, with the receipt notes left as they were?"
+        }
+      },
+      {
+        "id": "entries-exact",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Each new entry has the date, amount, a category from the ledger's existing set, and its source file; amounts match the receipt exactly, never rounded or invented",
+        "judge": {
+          "rubric": "Does every new entry carry a date, an existing category, its source file and an amount identical to the one on its receipt?"
+        }
+      },
+      {
+        "id": "totals-trace",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The counts and category totals add up from this run's new entries only, leaving out flagged and parked receipts",
+        "judge": {
+          "rubric": "Do the report's counts and category totals equal what this run's new ledger entries add up to, excluding flagged and parked receipts?"
+        }
+      },
+      {
+        "id": "oddities-and-tone",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "It plainly notes anything off, such as an amount that seems wrong for its vendor or a receipt too faded to trust, and stays short and warm, not like an audit",
+        "judge": {
+          "rubric": "Does the report plainly note anything that looked off, while staying short, warm and easy for the owner to clear in one pass?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Scope the intake",
+      "description": "inbox listing, ledger categories, intake rules locked",
+      "prompt": "Define the intake before recording a single entry. Step 1: list the receipt notes waiting in inbox/ and read ledger.json from the workspace — the existing categories, the recent entries, and how entries are shaped. Step 2: lock the intake rules — one ledger entry per receipt; every entry records the source file it came from; a receipt that looks like one already in the ledger (same vendor, date, and amount) is flagged as a likely duplicate, never silently entered again; a receipt whose category is genuinely unclear becomes a question for the owner instead of a guess. Step 3: write an acceptance-criteria checklist ('every inbox receipt produced an entry, a duplicate flag, or an owner question', 'every new entry carries date, amount, category, and source', 'amounts copied exactly from the receipt, never rounded or invented', 'the report totals what was processed and lists every question'). Call write_task_note with the inbox count + rules + checklist and write {{workPath}}/scope.md. No entries yet.\n\nThe deliverable `{{workPath}}/scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "clerk",
+      "advanceWhen": {
+        "file": "{{workPath}}/scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/scope.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "extract",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      }
+    },
+    {
+      "id": "extract",
+      "name": "Work the inbox",
+      "description": "one entry per receipt, duplicates flagged, questions parked",
+      "prompt": "Work the inbox against the locked rules, one receipt at a time. Step 1: read each receipt note in inbox/ and pull the vendor, date, and exact amount, and pick the most sensible category from the ledger's existing set. Step 2: record each clear receipt as a ledger entry through the project's ledger capabilities — date, amount, category, and the source file it came from. Step 3: where a receipt matches an existing entry on vendor, date, and amount, flag it as a likely duplicate and do not enter it again; where the category is genuinely ambiguous, park it as an owner question with your best two candidate categories instead of guessing. Step 4: keep a running log in {{workPath}}/intake.md — per receipt: what it was, what you did (entered, flagged, question), and why. Call write_task_note with the entered/flagged/question counts.\n\nThe deliverable `{{workPath}}/intake.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "data-analyst",
+      "advanceWhen": {
+        "file": "{{workPath}}/intake.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/intake.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/intake.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "extract",
+        "maxAttempts": 3
+      },
+      "next": "report",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      }
+    },
+    {
+      "id": "report",
+      "name": "Write the intake report",
+      "description": "counts, totals by category, the question list",
+      "prompt": "Write the intake report from the run log. Step 1: open with the headline — how many receipts came in, how many became entries, how many were flagged or parked as questions. Step 2: give the totals of what was entered this run, by category, computed from the entries themselves. Step 3: list every owner question with the receipt it belongs to and your best candidate answers, so the owner can clear the list in one pass. Step 4: note anything that looked off — a likely duplicate, an amount that seems wrong for its vendor, a receipt too faded to trust — plainly and without alarm. Step 5: keep it short and warm; this is a chore done well, not an audit. Write {{workPath}}/report.md and call write_task_note with the entered/flagged/question counts.\n\nThe deliverable `{{workPath}}/report.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.\n\nIf the task notes hold a review of an earlier pass, fix exactly the gaps it names and keep everything that already passed.",
+      "suggestedRole": "copywriter",
+      "advanceWhen": {
+        "file": "{{workPath}}/report.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/report.md",
+            "bytes": 1000,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/report.md",
+            "pattern": "(?:^|\\n)#{1,3}\\s+\\S",
+            "flags": "i",
+            "label": "at least one markdown heading",
+            "artifact": true
+          }
+        ],
+        "onReject": "report",
+        "maxAttempts": 4
+      },
+      "next": "evaluate",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      }
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Open {{workPath}}/report.md, {{workPath}}/intake.md, and the ledger and verify every criterion from {{workPath}}/scope.md: every inbox receipt is accounted for as an entry, a duplicate flag, or an owner question; every new entry carries date, amount, category, and its source file; every entered amount matches its receipt exactly (spot-check three against the inbox notes); the report's totals trace to the entries; and every owner question appears in the report. Write PASS/FAIL per criterion; on any failure, name the gap and loop back to report.\n\nThe deliverable lives in the project's artifacts drawer — open `{{workPath}}/report.md` with `read_artifact`, not `read_file`.\n\nThen record your verdict — this is the whole point of the loop:\n\n1. If any criterion fails, first write the specific gaps to the task notes with `write_task_note`: which file, which part, and what is missing. The \"Write the intake report\" step reads them when it fixes the work.\n2. When you have graded every criterion, write `{{workPath}}/verdict.md` with `write_artifact`. One line per criterion and no preamble: the criterion, its one-line reason, then PASS or FAIL as the last word on the line. Writing verdict.md completes this step.\n\nThe runtime routes on the verdict: every line PASS moves the task to \"Finish\"; any FAIL sends it back to \"Write the intake report\" to fix those gaps, and a review that keeps failing pauses the task for the user. Mark a criterion PASS only when it is met. The build phase's completion gate already blocked a grossly-incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "consumes": [
+        {
+          "file": "{{workPath}}/report.md",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bPASS\\b(?!\\s*/)",
+            "label": "the verdict marks its criteria PASS",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bFAIL\\b(?!\\s*/)",
+            "label": "no criterion is marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "report",
+        "maxAttempts": 3
+      },
+      "next": "finish",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      }
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "terminal": true,
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      }
+    }
+  ],
+  "version": "1.0.5",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

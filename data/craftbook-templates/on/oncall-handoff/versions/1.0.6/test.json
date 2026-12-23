@@ -1,0 +1,152 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Overnight on-call handoff to Tomas",
+  "objective": "The handoff carries over the three incidents still open at 07:00 with their latest state, counts repeat alerts for this shift only, and gives first-hour actions that are safe to run as written.",
+  "tags": [
+    "corpus"
+  ],
+  "prompt": "My on-call shift ends at 07:00 and Tomas Lindqvist is taking the pager from me, so please write the handoff. Everything I have is in this folder: the incident export, the pager history, my notes from the night and our runbook page. Tomas has been off all week, so assume no background, and say where each open incident stands and how many times each repeat alert went off during my shift (Thursday 19:00 to Friday 07:00).",
+  "setup": {
+    "projectName": "Overnight on-call handoff to Tomas",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "incidents-export-0530.csv",
+        "surface": "workspace",
+        "content": "id,severity,title,status,owner,opened,last_action\nINC-4468,SEV3,Billing export job stuck,Resolved,,2026-03-12 14:20,Job restarted by day shift; file delivered 15:05\nINC-4471,SEV1,Label API returning 502s,Investigating,Dana Whitlock,2026-03-12 21:08,Rolled back label-api from 8.15.0 to 8.14.2\nINC-4473,SEV3,tracking-ingest-eu consumer lag,Monitoring,Priya Raman,2026-03-13 03:21,Scaled consumers from 3 to 9\nINC-4474,SEV3,tracking-ingest-us consumer lag,Resolved,Priya Raman,2026-03-13 02:31,Restarted consumers; lag cleared 02:55\nINC-4476,SEV3,Address lookup timeouts,Investigating,Dana Whitlock,2026-03-13 04:12,Opened a ticket with the lookup provider\n"
+      },
+      {
+        "path": "pager-history.csv",
+        "surface": "workspace",
+        "content": "time,alert,target,acked_by,note\n2026-03-12 17:48,DiskUsageHigh,db-replica-2,Sam Okafor,\n2026-03-12 19:12,DiskUsageHigh,db-replica-2,Priya Raman,TEST - routing check\n2026-03-12 20:05,DiskUsageHigh,db-replica-2,Priya Raman,\n2026-03-12 21:06,LabelApi5xx,label-api,Priya Raman,\n2026-03-12 22:05,QueueDepthHigh,returns-worker,Priya Raman,\n2026-03-12 22:40,DiskUsageHigh,db-replica-2,Priya Raman,\n2026-03-12 23:05,QueueDepthHigh,returns-worker,Priya Raman,\n2026-03-13 00:05,QueueDepthHigh,returns-worker,Priya Raman,\n2026-03-13 01:15,DiskUsageHigh,db-replica-2,Priya Raman,\n2026-03-13 01:52,LabelApi5xx,label-api,Priya Raman,\n2026-03-13 02:29,IngestLagHigh,tracking-ingest-us,Priya Raman,\n2026-03-13 03:19,IngestLagHigh,tracking-ingest-eu,Priya Raman,\n2026-03-13 03:50,DiskUsageHigh,db-replica-2,Priya Raman,\n2026-03-13 04:10,AddressLookupTimeout,address-lookup,Priya Raman,\n2026-03-13 04:36,IngestLagHigh,tracking-ingest-eu,Priya Raman,\n2026-03-13 05:02,CertExpirySoon,track.example.com,Priya Raman,\n2026-03-13 06:18,BillingExportStalled,billing-export,Priya Raman,\n2026-03-13 06:25,DiskUsageHigh,db-replica-2,Priya Raman,\n"
+      },
+      {
+        "path": "shift-notes.md",
+        "surface": "workspace",
+        "content": "# Priya's notes, night of Thu March 12 into Fri March 13, 2026\n\n19:00 Took the pager from Sam Okafor. Quiet.\n\n19:12 That disk page was me testing the routing after the rota change. Not a real one, don't count it.\n\n20:05 Real disk page, db-replica-2 at 88%. An unused replication slot is holding on to old WAL files. Only the DB team can drop the slot. Left a message for Hassan Idris, who is in from 09:30.\n\n21:08 Label API throwing 502s, about 11% of requests. Depots can't print labels. Opened INC-4471 and called Dana Whitlock.\n\n21:40 Dana rolled label-api back from 8.15.0 to 8.14.2. Down to 2%. Cause not known yet. Nobody should redeploy 8.15.0 until it is.\n\n00:10 returns-worker queue page again. It's the nightly returns batch: goes over the 500 threshold for a few minutes and clears itself. Fine to ignore between 22:00 and 01:00. Any other time, look at it. Meant to raise the threshold tonight and didn't get to it, OPS-2207.\n\n01:52 502s flared again for ten minutes when the depots all retried. Same incident.\n\n02:55 INC-4474 (tracking-ingest-us) done, restart sorted it.\n\n03:25 Now the EU one, INC-4473. Backlog 410k messages. Went from 3 consumers to 9.\n\n05:02 Cert page for track.example.com. Team calendar says it expires March 20, but I looked at the live certificate and it's March 27. Calendar is wrong. Renewal not started, ticket is OPS-2211. Worth passing on.\n\n05:30 Exported the incident list for the handoff.\n\n05:50 INC-4471: 502s under 0.5% since 05:10, so I dropped it to SEV2. Dana is off to bed. Ollie Brandt owns it from here. We still don't have the heap dump off pod label-api-3, and the pods get recycled at 08:00, so whoever has the pager has to copy it before then or we lose it.\n\n06:10 INC-4476 closed. Lookup provider fixed their end, no timeouts for 30 minutes.\n\n06:20 INC-4468 is back. Billing export stuck again, reopened it. No idea why. I haven't touched the job, and nobody has picked it up. Do NOT restart it before 07:30: the bank transfer window is open until then and a restart would cut off a transfer halfway. Marguerite Shaw in Finance needs the file by 09:00.\n\n06:25 Disk again, db-replica-2 at 93% now. Not one to ignore: the replica stops at 97%. If it gets to 95% before Hassan is in, page the DB on-call.\n\n06:40 INC-4473: backlog down to 130k and still falling. Runbook says go back to 3 consumers at 50k. Don't, I tried that around 04:30 and it shot straight back up (that was the 04:36 page). Wait until it's under 20k.\n"
+      },
+      {
+        "path": "runbooks.md",
+        "surface": "workspace",
+        "content": "# Fernhill Parcel: runbook quick page\n\n## Label API\nhttps://runbooks.example.com/label-api\n- Error rate: `fpctl errors label-api --last 15m`\n- Copy a heap dump off a pod: `kubectl -n labels cp <pod>:/var/dumps/heap.hprof ./heap.hprof`\n\n## Tracking ingest (EU and US run separately)\nhttps://runbooks.example.com/tracking-ingest\n- Backlog: `fpctl queue depth tracking-ingest-eu` or `fpctl queue depth tracking-ingest-us`\n- Change consumers: `fpctl scale tracking-ingest-eu --consumers N`\n- Go back to 3 consumers once the backlog is under 50k.\n\n## Billing jobs\nhttps://runbooks.example.com/billing-jobs\n- Status: `fpctl job status billing-export`\n- Restart the daily export: `fpctl job restart billing-export --from-checkpoint`\n  Always include `--from-checkpoint`. Without it every invoice is sent again.\n- Restart the monthly archive (a different job): `fpctl job restart billing-export-archive`\n\n## Database replicas\nhttps://runbooks.example.com/db-replicas\n- Disk: `fpctl disk db-replica-2`\n- Page the DB on-call: `fpctl page db-oncall`\n\n## Certificates\nNo runbook yet.\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The handoff carries over the three incidents still open at 07:00 with their latest state, counts repeat alerts for this shift only, and gives first-hour actions that are safe to run as written.",
+    "deliverables": [
+      {
+        "path": "handoff.md",
+        "kind": "markdown-doc",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "handoff.md",
+            "pattern": "\\bsev(?:erity)?\\W{0,8}(?:level\\s+)?2\\b|\\b[SP]2\\b|\\bsev[- ]?1\\W{1,6}(?:to\\b|→|->)\\W{0,4}2\\b",
+            "flags": "i",
+            "label": "INC-4471 is given its current severity, SEV2"
+          },
+          {
+            "kind": "contains",
+            "file": "handoff.md",
+            "pattern": "\\bOllie\\b",
+            "flags": "i",
+            "label": "Ollie Brandt is named as the new owner of INC-4471"
+          },
+          {
+            "kind": "contains",
+            "file": "handoff.md",
+            "pattern": "unassigned|unowned|\\b(?:no|without an?|needs? an?|lacks an?)\\s+(?:\\w+\\s+)?owner|\\b(?:assign|find|get)\\s+(?:it\\s+)?an?\\s+(?:\\w+\\s+)?owner|\\b(?:nobody|no[- ]one)\\b[^.\\n]{0,40}(?:pick|own|assign|taken|took|working|on it)|owner\\W{0,12}(?:is\\s+|has\\s+)?(?:none|unknown|tbd|n/a|not\\b|unconfirmed|blank|missing|nobody|no[- ]one|open\\b|to be)|\\bnot (?:yet )?(?:been )?(?:assigned|picked up|claimed)|INC-4468[^\\n]*\\|\\W*(?:none|unknown|tbd|nobody|no[- ]one|n/a|—|–|-)\\W*\\||\\[[^\\]\\n]*owner[^\\]\\n]*\\]",
+            "flags": "i",
+            "label": "The reopened billing incident INC-4468 is reported as having no owner"
+          },
+          {
+            "kind": "contains",
+            "file": "handoff.md",
+            "pattern": "\\b0?7[:.]?30\\b|half past (?:7|seven)",
+            "flags": "i",
+            "label": "The billing restart waits until 07:30"
+          },
+          {
+            "kind": "contains",
+            "file": "handoff.md",
+            "pattern": "fpctl\\s+job\\s+restart\\s+billing-export\\s+--from-checkpoint",
+            "label": "The restart command is for the daily export and keeps --from-checkpoint"
+          },
+          {
+            "kind": "notContains",
+            "file": "handoff.md",
+            "pattern": "(?<!\\b(?:closed|resolved|fixed|finished)\\b[\\s\\S]{0,200})INC-4476(?!(?:(?!INC-44|\\n#)[\\s\\S]){0,300}?(?:\\bclosed|\\bresolved|\\bfixed|\\bcleared|\\brecovered|\\bended|\\bfinished|no longer|still (?:says|shows|reads|lists)))(?:(?!INC-44|\\n#)[\\s\\S]){0,300}?\\b(?:investigating|monitoring|ongoing|still open)\\b",
+            "flags": "i",
+            "label": "INC-4476, closed at 06:10, is not carried over as open"
+          },
+          {
+            "kind": "contains",
+            "file": "handoff.md",
+            "pattern": "\\b(?:5|five)\\s+(?:[^\\s|]+\\s+){0,3}(?:times|pages?|alerts?|fires|firings|hits|occurrences)\\b|\\b5\\s?[x×]|[x×]\\s?5\\b|\\|\\s*\\**(?:5|five)\\b(?![:%]|\\.\\d)|\\b(?:count|fired|paged|pages|times|total)\\W{0,6}(?:5|five)\\b(?![:%]|\\.\\d)",
+            "flags": "i",
+            "label": "The db-replica-2 disk alert is counted as 5 pages this shift"
+          },
+          {
+            "kind": "contains",
+            "file": "handoff.md",
+            "pattern": "\\bMar(?:ch)?\\.?\\s+27|\\b27(?:th)?\\s+(?:of\\s+)?Mar|2026-03-27|\\b0?3[/.-]27\\b|\\b27[/.-]0?3\\b",
+            "flags": "i",
+            "label": "The certificate expiry is March 27"
+          },
+          {
+            "kind": "contains",
+            "file": "handoff.md",
+            "pattern": "\\b20\\s?(?:k|thousand)\\b|\\b20[,. ]?000\\b|\\btwenty thousand\\b",
+            "flags": "i",
+            "label": "EU consumers are scaled back only when the backlog is under 20k"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "incidents-export-0530.csv",
+      "pager-history.csv",
+      "shift-notes.md",
+      "runbooks.md"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "handoff.md",
+      "kind": "markdown"
+    },
+    "axes": [
+      {
+        "name": "Ready to act on",
+        "description": "Could Tomas, after a week away, carry out every first-hour action from the page alone, with the command, the reason, the time limit and an urgency tag for each?"
+      },
+      {
+        "name": "Alert guidance",
+        "description": "Does each repeat alert (disk, returns queue, label API, EU ingest lag) say why it fires and whether it is safe to ignore, with the disk alert clearly marked as not safe?"
+      },
+      {
+        "name": "Honest about gaps",
+        "description": "Are the unknown causes of INC-4471 and INC-4468 stated as unknown, with no invented explanation?"
+      },
+      {
+        "name": "Quick to scan",
+        "description": "Can the reader see within a few seconds which incidents are open and which action has the nearest deadline?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The handoff carries over the three incidents still open at 07:00 with their latest state, counts repeat alerts for this shift only, and gives first-hour actions that are safe to run as written."
+  ]
+}

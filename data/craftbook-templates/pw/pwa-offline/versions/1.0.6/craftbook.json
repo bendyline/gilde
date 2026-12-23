@@ -1,0 +1,487 @@
+{
+  "id": "pwa-offline",
+  "name": "Installable Offline PWA",
+  "description": "Build an installable Progressive Web App that works offline — an HTML app shell, a web app manifest, and a service worker that caches the shell so it loads with no network. Scopes the app's one job and the offline strategy first, designs the app shell, then implements the manifest, registration, and a cache-first service worker. PWAs fail at installability and the service-worker caching contract, so the scope phase locks the cached asset list and the offline behavior before coding, keeping a small model from shipping a manifest that fails the install criteria or a service worker that never caches.",
+  "entryStepId": "scope",
+  "triggers": [
+    "pwa",
+    "progressive web app",
+    "offline web app",
+    "installable app",
+    "service worker app",
+    "add to home screen app"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "An installable web app that does the one job asked for and still loads with no network after the first visit. Its manifest meets the install criteria, and its service worker really caches the app shell.",
+    "deliverables": [
+      {
+        "id": "app",
+        "path": "index.html",
+        "kind": "html-page",
+        "description": "The app shell with the app's working UI. It links the manifest, sets the theme-color meta tag, registers the service worker on load, and shows whether the user is online or offline"
+      },
+      {
+        "id": "service-worker",
+        "path": "sw.js",
+        "kind": "code-module",
+        "description": "The service worker, beside index.html: precaches the shell into a named cache on install and answers fetches cache-first, falling back to the network"
+      },
+      {
+        "id": "app-files",
+        "path": "./",
+        "kind": "generic-file",
+        "description": "The files index.html depends on: the manifest (manifest.webmanifest or manifest.json), the icons, and any separate CSS or JavaScript"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "page-complete",
+        "kind": "acceptance",
+        "text": "index.html is a complete, well-formed page: its tags close, its ids are unique and its scripts parse",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "index.html",
+            "bytes": 300
+          },
+          {
+            "kind": "sniff",
+            "file": "index.html",
+            "sniff": "html-complete"
+          },
+          {
+            "kind": "htmlLint",
+            "file": "index.html"
+          }
+        ]
+      },
+      {
+        "id": "manifest-linked",
+        "kind": "acceptance",
+        "text": "index.html links the manifest with `<link rel=\"manifest\">` and has a `theme-color` meta tag",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "<link\\b[^>]*\\brel\\s*=\\s*[\"']?manifest\\b",
+            "flags": "i",
+            "label": "a link to the web app manifest"
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "<meta\\b[^>]*\\bname\\s*=\\s*[\"']?theme-color\\b",
+            "flags": "i",
+            "label": "a theme-color meta tag"
+          }
+        ]
+      },
+      {
+        "id": "sw-registered",
+        "kind": "acceptance",
+        "text": "A script inside index.html itself calls `navigator.serviceWorker.register` for sw.js",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "serviceWorker\\.register",
+            "flags": "i"
+          }
+        ]
+      },
+      {
+        "id": "sw-handlers",
+        "kind": "acceptance",
+        "text": "sw.js parses, opens a named cache with `caches.open`, and handles both events with `addEventListener('install', ...)` and `addEventListener('fetch', ...)`",
+        "checks": [
+          {
+            "kind": "sourceParses",
+            "file": "sw.js"
+          },
+          {
+            "kind": "contains",
+            "file": "sw.js",
+            "pattern": "addEventListener\\(['\"]install",
+            "flags": "i"
+          },
+          {
+            "kind": "contains",
+            "file": "sw.js",
+            "pattern": "addEventListener\\(\\s*['\"`]fetch|\\bonfetch\\s*=",
+            "flags": "i",
+            "label": "a fetch event handler"
+          },
+          {
+            "kind": "contains",
+            "file": "sw.js",
+            "pattern": "caches\\s*\\.\\s*open",
+            "flags": "i",
+            "label": "a named cache being opened"
+          }
+        ]
+      },
+      {
+        "id": "installable",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "The manifest has name, short_name, start_url, display \"standalone\", theme_color, background_color, and 192x192 and 512x512 icons; every icon it names exists and loads",
+        "judge": {
+          "rubric": "Does the linked manifest have name, short_name, start_url, display \"standalone\", theme_color, background_color, and 192 and 512 icons that really exist?"
+        }
+      },
+      {
+        "id": "loads-offline",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "After one visit the app reloads and works offline. The install event precaches every shell file (page, CSS, JavaScript, icons), and every listed path exists, since one missing file can make the install fail",
+        "judge": {
+          "rubric": "Does the precache list cover every file the shell needs, with every path real, so that a second load works with no network?"
+        }
+      },
+      {
+        "id": "cache-first",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The fetch handler serves shell files from the cache first and goes to the network only for requests that are not cached",
+        "judge": {
+          "rubric": "Does the fetch handler return the cached response when there is one and fall back to the network otherwise?"
+        }
+      },
+      {
+        "id": "online-indicator",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "A visible indicator shows whether the user is online or offline, and updates when the connection changes",
+        "judge": {
+          "rubric": "Does the page visibly show online or offline status, correct on load and updated when the connection changes?"
+        }
+      },
+      {
+        "id": "does-its-job",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The app does its one job from start to finish with working controls and no console errors; it is not a placeholder shell",
+        "judge": {
+          "rubric": "Can a user complete the app's one job with the controls on the page, with no console errors?"
+        }
+      },
+      {
+        "id": "light-shell",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The shell is small and loads fast, with a consistent palette whose theme and background colors match the manifest",
+        "judge": {
+          "rubric": "Is the shell light, with a consistent palette whose theme and background colors match the manifest?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Scope",
+      "description": "the app's job + offline strategy + cached assets",
+      "prompt": "Scope the PWA. (1) State the app's one job in a sentence (e.g. 'a checklist that works offline'). (2) List the app-shell assets to precache (index.html, the CSS/JS, icons) for offline load. (3) Choose the caching strategy (cache-first for the shell) and what happens for uncached requests. (4) Define the manifest essentials: name, short_name, start_url, display 'standalone', theme/background color, and at least a 192 and 512 icon. (5) Write an acceptance-criteria checklist of 5-8 items, e.g. 'a web app manifest is linked with required fields', 'a service worker registers', 'the SW precaches the shell on install', 'the app loads offline after first visit (cache-first)', 'icons are referenced', 'no console errors'. Write to {{workPath}}/scope.md and via write_task_note. No code yet.\n\nThe deliverable `{{workPath}}/scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "planner",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/scope.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "design"
+    },
+    {
+      "id": "design",
+      "name": "App shell design",
+      "description": "shell layout, theme colors, offline indicator",
+      "prompt": "Design the app shell. (1) Lay out the minimal shell UI for the app's one job and pick a palette (hex) including the theme/background colors used in the manifest. (2) Specify an online/offline indicator so the user knows their state. (3) Keep the shell light so it caches small and loads instantly. (4) Note the icon look. Write the shell spec to {{workPath}}/design.md and via write_task_note. No code yet.\n\nThe deliverable `{{workPath}}/design.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "designer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/design.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/design.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/design.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "design",
+        "maxAttempts": 3
+      },
+      "next": "build"
+    },
+    {
+      "id": "build",
+      "name": "Build",
+      "description": "index.html + manifest + service worker",
+      "prompt": "Build the PWA to the scope and shell spec. (1) Write index.html as the app shell with the app's UI; link the web app manifest and add theme-color meta. (2) Write manifest.webmanifest (or manifest.json) with name, short_name, start_url, display standalone, theme/background colors, and 192/512 icon entries. (3) In index.html, register the service worker on load (navigator.serviceWorker.register). (4) Write sw.js that on 'install' precaches the shell asset list into a named cache, and on 'fetch' serves cache-first falling back to network. (5) Show the online/offline indicator. On a loop-back, fix only the named gaps. write_task_note the file paths and passing criteria.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "index.html",
+        "minBytes": 1,
+        "sniff": "html-complete"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "index.html",
+            "bytes": 600
+          },
+          {
+            "kind": "htmlLint",
+            "file": "index.html"
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "serviceWorker\\.register",
+            "flags": "i"
+          },
+          {
+            "kind": "contains",
+            "file": "sw.js",
+            "pattern": "addEventListener\\(['\"]install",
+            "flags": "i"
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkHtmlComplete",
+            "scope": "standard",
+            "inputs": {
+              "file": "index.html"
+            }
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 4
+      },
+      "next": "evaluate"
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Evaluate the PWA. Read index.html, the manifest, and sw.js. Check EACH criterion from {{workPath}}/scope.md and write PASS/FAIL with a reason: is a manifest linked with name/start_url/display-standalone/theme-color and 192+512 icons, does index.html call serviceWorker.register, does sw.js cache the shell on the install event, does fetch serve cache-first (so a second load works offline), are icons referenced, zero console errors? If a browser/DevTools is available, simulate offline and reload to confirm it still loads. A service worker that never caches the shell is a FAIL — loop back to build.\n\nThen record your verdict — this is the whole point of the loop:\n\n1. If any criterion fails, first write the specific gaps to the task notes with `write_task_note`: which file, which part, and what is missing. The \"Build\" step reads them when it fixes the work.\n2. When you have graded every criterion, write `{{workPath}}/verdict.md` with `write_artifact`. One line per criterion and no preamble: the criterion, its one-line reason, then PASS or FAIL as the last word on the line. Writing verdict.md completes this step.\n\nThe runtime routes on the verdict: every line PASS moves the task to \"Finish\"; any FAIL sends it back to \"Build\" to fix those gaps, and a review that keeps failing pauses the task for the user. Mark a criterion PASS only when it is met. The build phase's completion gate already blocked a grossly-incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "consumes": [
+        {
+          "file": "index.html"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bPASS\\b(?!\\s*/)",
+            "label": "the verdict marks its criteria PASS",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bFAIL\\b(?!\\s*/)",
+            "label": "no criterion is marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 3
+      },
+      "next": "finish"
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "terminal": true
+    }
+  ],
+  "version": "1.0.6",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

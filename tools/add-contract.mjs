@@ -7,10 +7,21 @@
  * one per book: usually reviewed drafts from draft-contract.mjs, which writes
  * that shape. For each, this writes a NEW patch version of the book (released
  * dirs are immutable) that is the latest version plus `contract`, raises
- * `minGezelVersion` to the first gezel build that reads contracts, and copies
- * test.json and every other file as it is. A book whose latest version
- * already carries the same contract is left alone, so the tool is safe to
- * re-run.
+ * `minGezelVersion` to the first gezel build that can run it by its contract,
+ * and copies every other file as it is. A book whose latest version already carries the
+ * same contract is left alone, so the tool is safe to re-run.
+ *
+ * The same version can carry what a contract review turns up, so one book does
+ * not need three releases:
+ *
+ *   --tests <folder>   `{ "id", "test" }` files: a test.json to release with
+ *                      the contract, usually from gezel's draft-craftbook-tests.
+ *                      A book named only here keeps the contract it has.
+ *   "repairs"          in a contract file: `[{ at, value | find, replace }]`,
+ *                      a fix to the book itself (lib/book-text.mjs).
+ *
+ * The generator's step list is also dropped from the description, which opens
+ * every task and would hand a goal-only run the recipe.
  *
  * The folder is working material and is not committed. Once released, a
  * contract lives only in its book's versions; a later change to it is an
@@ -25,14 +36,16 @@
  * Usage:
  *   node tools/add-contract.mjs --from tools/contract-drafts           # dry-run report
  *   node tools/add-contract.mjs --from tools/contract-drafts --write
+ *   node tools/add-contract.mjs --from tools/contract-drafts --tests ../gezel/evals/runs/craftbook-tests --write
  *   node tools/add-contract.mjs --from tools/contract-drafts --only research-report,powerpoint-deck
  */
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { lintContract } from './lib/contract-lint.mjs';
+import { withRepairs, withoutGeneratedRecipe } from './lib/book-text.mjs';
+import { contractFloor, gezelVersionCmp } from './lib/contract-floor.mjs';
+import { contractBookProblems, lintContract } from './lib/contract-lint.mjs';
 
 const ROOT = join(import.meta.dirname, '..', 'data', 'craftbook-templates');
-const FLOOR = '1.26295';
 
 const args = process.argv.slice(2);
 const WRITE = args.includes('--write');
@@ -44,6 +57,8 @@ if (fromIdx < 0 || !args[fromIdx + 1]) {
   process.exit(2);
 }
 const CONTRACTS = resolve(args[fromIdx + 1]);
+const testsIdx = args.indexOf('--tests');
+const TESTS = testsIdx >= 0 ? resolve(args[testsIdx + 1]) : null;
 
 const semverCmp = (a, b) => {
   const pa = a.split('.').map(Number);
@@ -51,15 +66,6 @@ const semverCmp = (a, b) => {
   for (let i = 0; i < 3; i += 1) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
   return 0;
 };
-const gezelVersionCmp = (a, b) => {
-  const pa = String(a).split('.').map(Number);
-  const pb = String(b).split('.').map(Number);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
-    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
-  }
-  return 0;
-};
-
 function findBook(id) {
   for (const shard of readdirSync(ROOT).filter((d) => !d.includes('.'))) {
     const dir = join(ROOT, shard, id);
@@ -83,14 +89,19 @@ function withContract(book, contract) {
 const report = { written: [], unchanged: [], refused: [] };
 const releasedAt = `${new Date().toISOString().slice(0, 10)}T00:00:00Z`;
 
-for (const file of readdirSync(CONTRACTS).filter((f) => f.endsWith('.json')).sort()) {
-  const { id, contract } = JSON.parse(readFileSync(join(CONTRACTS, file), 'utf8'));
+/** One folder of `{ id, ... }` working files, by book id. */
+const byBook = (folder) =>
+  new Map(
+    readdirSync(folder)
+      .filter((f) => f.endsWith('.json'))
+      .map((f) => JSON.parse(readFileSync(join(folder, f), 'utf8')))
+      .map((entry) => [entry.id, entry]),
+  );
+const contracts = byBook(CONTRACTS);
+const tests = TESTS ? byBook(TESTS) : new Map();
+
+for (const id of [...new Set([...contracts.keys(), ...tests.keys()])].sort()) {
   if (ONLY && !ONLY.has(id)) continue;
-  const problems = lintContract(contract);
-  if (problems.length) {
-    report.refused.push({ id, problems });
-    continue;
-  }
   const itemDir = findBook(id);
   if (!itemDir) {
     report.refused.push({ id, problems: ['no such book'] });
@@ -103,9 +114,34 @@ for (const file of readdirSync(CONTRACTS).filter((f) => f.endsWith('.json')).sor
     .sort(semverCmp);
   const latest = versions.at(-1);
   const versionDir = join(itemDir, 'versions', latest);
-  const book = JSON.parse(readFileSync(join(versionDir, 'craftbook.json'), 'utf8'));
-  if (JSON.stringify(book.contract) === JSON.stringify(contract)) {
+  const released = JSON.parse(readFileSync(join(versionDir, 'craftbook.json'), 'utf8'));
+  const { contract = released.contract, repairs } = contracts.get(id) ?? {};
+  const test = tests.get(id)?.test ?? null;
+  const testPath = join(versionDir, 'test.json');
+  const sameTest =
+    !test ||
+    (existsSync(testPath) &&
+      JSON.stringify(JSON.parse(readFileSync(testPath, 'utf8'))) === JSON.stringify(test));
+  if (sameTest && JSON.stringify(released.contract) === JSON.stringify(contract)) {
     report.unchanged.push({ id, version: latest });
+    continue;
+  }
+  const problems = contract ? lintContract(contract) : ['no contract to release this test with'];
+  if (problems.length) {
+    report.refused.push({ id, problems });
+    continue;
+  }
+  let book;
+  try {
+    book = withRepairs(released, repairs);
+  } catch (error) {
+    report.refused.push({ id, problems: [error.message] });
+    continue;
+  }
+  if (book.description) book.description = withoutGeneratedRecipe(book.description);
+  const bookProblems = contractBookProblems(contract, book);
+  if (bookProblems.length) {
+    report.refused.push({ id, problems: bookProblems });
     continue;
   }
   const [maj, min, pat] = latest.split('.').map(Number);
@@ -113,18 +149,29 @@ for (const file of readdirSync(CONTRACTS).filter((f) => f.endsWith('.json')).sor
   while (existsSync(join(itemDir, 'versions', `${maj}.${min}.${next}`))) next += 1;
   const newVersion = `${maj}.${min}.${next}`;
   const updated = { ...withContract(book, contract), version: newVersion, releasedAt };
-  if (!updated.minGezelVersion || gezelVersionCmp(updated.minGezelVersion, FLOOR) < 0) {
-    updated.minGezelVersion = FLOOR;
+  const floor = contractFloor(updated);
+  if (!updated.minGezelVersion || gezelVersionCmp(updated.minGezelVersion, floor) < 0) {
+    updated.minGezelVersion = floor;
   }
-  report.written.push({ id, from: latest, to: newVersion });
+  report.written.push({
+    id,
+    from: latest,
+    to: newVersion,
+    ...(contracts.has(id) ? {} : { contract: 'kept' }),
+    ...(sameTest ? {} : { test: 'replaced' }),
+    minGezelVersion: updated.minGezelVersion,
+    ...(repairs?.length ? { repairs: repairs.length } : {}),
+    ...(book.description !== released.description ? { description: 'trimmed' } : {}),
+  });
   if (!WRITE) continue;
   const newDir = join(itemDir, 'versions', newVersion);
   mkdirSync(newDir, { recursive: true });
   writeFileSync(join(newDir, 'craftbook.json'), `${JSON.stringify(updated, null, 2)}\n`);
   for (const extra of readdirSync(versionDir)) {
-    if (extra === 'craftbook.json') continue;
+    if (extra === 'craftbook.json' || (test && extra === 'test.json')) continue;
     cpSync(join(versionDir, extra), join(newDir, extra), { recursive: true });
   }
+  if (test) writeFileSync(join(newDir, 'test.json'), `${JSON.stringify(test, null, 2)}\n`);
 }
 
 console.log(

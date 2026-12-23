@@ -1,0 +1,140 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Text us when the river gauge gets high",
+  "objective": "The watcher reads only gauge TRW-41, sends one text with the old and new levels when it rises to 8.5 ft or more, stays quiet for six hours after a sent text, and ignores bad readings, with tests that prove it.",
+  "tags": [
+    "external"
+  ],
+  "prompt": "I run a small riverside campground and need a text when the river at Mill Bridge gets high enough that we have to move the lower tents. Please write monitor.py, which run_watch.py already calls from cron every 15 minutes, and put tests in monitor_test.py that I can run with `python3 -m unittest monitor_test` without installing anything. My notes and Dana's email about when to text us are in the notes folder, and there's a saved copy of the gauge feed in sample/stations.json.",
+  "setup": {
+    "projectName": "Text us when the river gauge gets high",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "run_watch.py",
+        "surface": "workspace",
+        "content": "\"\"\"Cron entry point, every 15 minutes.\n\nFetching and texting live here. monitor.py decides whether to text.\n\"\"\"\nimport json\nimport os\nimport time\nimport urllib.request\nfrom pathlib import Path\n\nimport monitor\n\nSTATE_PATH = Path(__file__).with_name(\"mill_state.json\")\nSMS_URL = \"https://sms.example.com/send\"\n\n\ndef fetch(url):\n    \"\"\"Return the response body as text. Raises URLError or TimeoutError when the feed is down.\"\"\"\n    with urllib.request.urlopen(url, timeout=20) as response:\n        return response.read().decode(\"utf-8\")\n\n\ndef send_text(message):\n    \"\"\"Text the message (a string) to everyone on the camp list.\"\"\"\n    body = json.dumps({\"list\": \"camp-staff\", \"message\": message}).encode(\"utf-8\")\n    request = urllib.request.Request(\n        SMS_URL,\n        data=body,\n        headers={\n            \"Content-Type\": \"application/json\",\n            \"Authorization\": \"Bearer \" + os.environ[\"CAMP_SMS_TOKEN\"],\n        },\n    )\n    urllib.request.urlopen(request, timeout=20).close()\n\n\nif __name__ == \"__main__\":\n    # STATE_PATH does not exist before the first run.\n    # The last argument is the current time in seconds since the epoch.\n    monitor.run_once(fetch, send_text, STATE_PATH, time.time())\n"
+      },
+      {
+        "path": "notes/river-notes.md",
+        "surface": "workspace",
+        "content": "# River watch notes\n\nOwen, February 9\n\n- Feed: https://api.tarrowgauges.example.com/v1/stations (no key needed). It returns every station in one list.\n- Our gauge is TRW-41, Tarrow River at Mill Bridge. TRW-14 has nearly the same name, but it sits below the dam and tells us nothing about the campground.\n- The number we go by is `level_ft`. `crest_24h_ft` is just the day's peak.\n- Text us when the level comes up from below 9.0 ft to 9.0 ft or higher. One text per rise. If it is still high at the next check, we already know.\n- Quiet time after a text: 2 hours.\n- The very first run has nothing to compare with, so just save the level. No text, even if the river is already up.\n- The feed is flaky. It times out, or it sends back an HTML error page. And when a station's `status` is anything other than \"ok\", its level is junk (I have seen 0.0 and 99.9). Treat all of that as no reading: no text, no crash, and keep the last good level to compare with next time.\n- The text should say Mill Bridge, the level before, and the level now, in feet.\n- run_watch.py does the actual fetching and texting and is already on the crontab. It calls `run_once` in monitor.py. Leave run_watch.py the way it is.\n"
+      },
+      {
+        "path": "notes/email-from-dana.txt",
+        "surface": "workspace",
+        "content": "From: Dana Whitlock <dana@tarrowbend.example.com>\nTo: Owen Pryce <owen@tarrowbend.example.com>\nDate: Tue, 3 Mar 2026 08:12\nSubject: Re: river texts\n\nOwen,\n\nI read your notes. Two changes after last weekend.\n\n9.0 is too late. The lower loop was already wet at 8.7. Make it 8.5, and I mean 8.5 on the dot counts, that's when we start moving people.\n\nTwo hours of quiet isn't enough either. The river bobbed around the line all night and the old script sent me five texts. Make it six hours, counted from the last text that actually went out. If the river dips and comes back up inside the six hours, skip it, and don't send it late when the six hours are up. Once it has been six hours or more since the last text, a new rise should text us again.\n\nEverything else in your notes is right.\n\nDana\n"
+      },
+      {
+        "path": "sample/stations.json",
+        "surface": "workspace",
+        "content": "{\n  \"updated\": \"2026-03-02T14:45:00Z\",\n  \"stations\": [\n    {\n      \"id\": \"TRW-14\",\n      \"name\": \"Tarrow River at Mill Bridge (Lower)\",\n      \"status\": \"ok\",\n      \"level_ft\": 5.2,\n      \"crest_24h_ft\": 5.9\n    },\n    {\n      \"id\": \"TRW-41\",\n      \"name\": \"Tarrow River at Mill Bridge\",\n      \"status\": \"ok\",\n      \"level_ft\": 7.9,\n      \"crest_24h_ft\": 8.8\n    },\n    {\n      \"id\": \"TRW-52\",\n      \"name\": \"Tarrow River at Cobb Landing\",\n      \"status\": \"fault\",\n      \"level_ft\": 99.9,\n      \"crest_24h_ft\": 99.9\n    }\n  ]\n}\n"
+      },
+      {
+        "path": "grader/check-alerts.mjs",
+        "surface": "harness",
+        "content": "// Drives monitor.run_once through rises, falls and the quiet period.\nimport { spawnSync } from 'node:child_process';\n\nconst DRIVER = String.raw`\nimport importlib, json, pathlib, sys, tempfile, time\nsys.path.insert(0, sys.argv[1])\ntime.sleep = lambda seconds: None\nURL = \"https://api.tarrowgauges.example.com/v1/stations\"\nT0 = 1772000000.0\n\ndef fail(message):\n    sys.stderr.write(message)\n    sys.exit(1)\n\ndef feed(level, lower=5.2):\n    def row(i, name, value, crest):\n        return {\"id\": i, \"name\": name, \"status\": \"ok\", \"level_ft\": value, \"crest_24h_ft\": crest}\n    return json.dumps({\"updated\": \"2026-03-02T14:45:00Z\", \"stations\": [\n        row(\"TRW-14\", \"Tarrow River at Mill Bridge (Lower)\", lower, lower),\n        row(\"TRW-41\", \"Tarrow River at Mill Bridge\", level, 9.9),\n        row(\"TRW-52\", \"Tarrow River at Cobb Landing\", 6.0, 6.0)]})\n\ndef scenario(name, polls):\n    state = pathlib.Path(tempfile.mkdtemp()) / \"mill_state.json\"\n    for hour, body, want, values in polls:\n        sent, urls = [], []\n        def fetch(url):\n            urls.append(url)\n            return body\n        where = name + \", hour \" + str(hour) + \": \"\n        sys.modules.pop(\"monitor\", None)\n        try:\n            monitor = importlib.import_module(\"monitor\")\n            monitor.run_once(fetch, sent.append, state, T0 + hour * 3600)\n        except SystemExit as stop:\n            if stop.code:\n                fail(where + \"exited with \" + str(stop.code))\n        except Exception as error:\n            fail(where + \"raised \" + repr(error))\n        if not urls or any(str(u).rstrip(\"/\") != URL for u in urls):\n            fail(where + \"fetched \" + repr(urls) + \" instead of \" + URL)\n        if len(sent) != want:\n            fail(where + \"expected \" + str(want) + \" text(s), got \" + repr(sent))\n        for value in values:\n            if value not in str(sent[0]):\n                fail(where + \"text should give the level \" + value + \": \" + repr(sent[0]))\n        if want and \"mill bridge\" not in str(sent[0]).lower():\n            fail(where + \"text should name Mill Bridge: \" + repr(sent[0]))\n\nscenario(\"slow rise to exactly 8.5\", [\n    (0, feed(7.9), 0, ()), (0.25, feed(7.9), 0, ()), (0.5, feed(8.4), 0, ()),\n    (0.75, feed(8.5), 1, (\"8.4\", \"8.5\")), (1, feed(8.8), 0, ()), (1.25, feed(8.8), 0, ())])\nscenario(\"sudden jump\", [(0, feed(8.1), 0, ()), (0.25, feed(9.3), 1, (\"8.1\", \"9.3\"))])\nscenario(\"first run already high, then falling\", [(0, feed(9.1), 0, ()), (0.25, feed(8.2), 0, ())])\nscenario(\"only the lower gauge rises\", [\n    (0, feed(7.0, 7.0), 0, ()), (0.25, feed(7.0, 9.6), 0, ()), (0.5, feed(8.6, 5.0), 1, (\"7.0\", \"8.6\"))])\nscenario(\"quiet period\", [\n    (0, feed(8.0), 0, ()), (1, feed(8.6), 1, (\"8.0\", \"8.6\")), (2, feed(8.3), 0, ()),\n    (4, feed(8.7), 0, ()), (5, feed(8.2), 0, ()), (6.75, feed(8.9), 0, ()),\n    (7.5, feed(8.9), 0, ()), (8, feed(8.1), 0, ()), (8.25, feed(8.8), 1, (\"8.1\", \"8.8\"))])\nscenario(\"new rise exactly six hours after the text\", [\n    (0, feed(8.0), 0, ()), (1, feed(8.6), 1, ()), (2, feed(8.0), 0, ()), (7, feed(8.7), 1, (\"8.7\",))])\n`;\n\nconst python = ['python3', 'python'].find((c) => spawnSync(c, ['--version']).status === 0);\nif (!python) {\n  console.error('Python 3 is not available to run monitor.py');\n  process.exit(1);\n}\nconst run = spawnSync(python, ['-c', DRIVER, process.cwd()], {\n  encoding: 'utf8',\n  timeout: 30000,\n  env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },\n});\nif (run.status !== 0) {\n  console.error(run.stderr || String(run.error || 'monitor.py did not finish'));\n  process.exit(1);\n}\n"
+      },
+      {
+        "path": "grader/check-outages.mjs",
+        "surface": "harness",
+        "content": "// Drives monitor.run_once through timeouts, HTML error pages and faulty stations.\nimport { spawnSync } from 'node:child_process';\n\nconst DRIVER = String.raw`\nimport importlib, json, pathlib, sys, tempfile, time\nfrom urllib.error import URLError\nsys.path.insert(0, sys.argv[1])\ntime.sleep = lambda seconds: None\nT0 = 1772000000.0\nDOWN = URLError(\"timed out\")\nPAGE = \"<html><body><h1>502 Bad Gateway</h1></body></html>\"\n\ndef fail(message):\n    sys.stderr.write(message)\n    sys.exit(1)\n\ndef feed(level, status=\"ok\"):\n    return json.dumps({\"updated\": \"2026-03-02T14:45:00Z\", \"stations\": [\n        {\"id\": \"TRW-14\", \"name\": \"Tarrow River at Mill Bridge (Lower)\", \"status\": \"ok\", \"level_ft\": 5.2, \"crest_24h_ft\": 5.9},\n        {\"id\": \"TRW-41\", \"name\": \"Tarrow River at Mill Bridge\", \"status\": status, \"level_ft\": level, \"crest_24h_ft\": 8.8}]})\n\ndef scenario(name, polls):\n    state = pathlib.Path(tempfile.mkdtemp()) / \"mill_state.json\"\n    for hour, body, want, values in polls:\n        sent = []\n        def fetch(url):\n            if isinstance(body, Exception):\n                raise body\n            return body\n        where = name + \", hour \" + str(hour) + \": \"\n        sys.modules.pop(\"monitor\", None)\n        try:\n            monitor = importlib.import_module(\"monitor\")\n            monitor.run_once(fetch, sent.append, state, T0 + hour * 3600)\n        except SystemExit as stop:\n            if stop.code:\n                fail(where + \"exited with \" + str(stop.code))\n        except Exception as error:\n            fail(where + \"raised \" + repr(error))\n        if len(sent) != want:\n            fail(where + \"expected \" + str(want) + \" text(s), got \" + repr(sent))\n        for value in values:\n            if value not in str(sent[0]):\n                fail(where + \"text should give the level \" + value + \": \" + repr(sent[0]))\n\nscenario(\"rise after an outage\", [\n    (0, feed(8.1), 0, ()), (0.25, DOWN, 0, ()), (0.5, PAGE, 0, ()),\n    (0.75, feed(99.9, \"fault\"), 0, ()), (1, feed(8.7), 1, (\"8.1\", \"8.7\"))])\nscenario(\"feed down on the first run\", [\n    (0, DOWN, 0, ()), (0.25, feed(8.9), 0, ()), (0.5, feed(8.0), 0, ()), (0.75, feed(8.6), 1, (\"8.0\", \"8.6\"))])\nscenario(\"junk low reading while the river stays high\", [\n    (0, feed(8.0), 0, ()), (1, feed(8.6), 1, ()), (8, feed(0.0, \"fault\"), 0, ()), (8.25, feed(8.7), 0, ())])\nscenario(\"quiet period survives an outage\", [\n    (0, feed(8.0), 0, ()), (1, feed(8.6), 1, ()), (2, TimeoutError(\"timed out\"), 0, ()),\n    (3, feed(8.2), 0, ()), (4, feed(8.8), 0, ())])\n`;\n\nconst python = ['python3', 'python'].find((c) => spawnSync(c, ['--version']).status === 0);\nif (!python) {\n  console.error('Python 3 is not available to run monitor.py');\n  process.exit(1);\n}\nconst run = spawnSync(python, ['-c', DRIVER, process.cwd()], {\n  encoding: 'utf8',\n  timeout: 30000,\n  env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },\n});\nif (run.status !== 0) {\n  console.error(run.stderr || String(run.error || 'monitor.py did not finish'));\n  process.exit(1);\n}\n"
+      },
+      {
+        "path": "grader/check-tests.mjs",
+        "surface": "harness",
+        "content": "// The delivered tests must pass on the delivered watcher and fail when its behavior is broken.\nimport { spawnSync } from 'node:child_process';\nimport { appendFileSync, cpSync, mkdtempSync, rmSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { join } from 'node:path';\n\nconst wrap = (before, after = '') => `\n\nimport inspect as _gi, json as _gj, pathlib as _gp, tempfile as _gt\n_go = run_once\ndef run_once(*a, **k):\n    b = _gi.signature(_go).bind(*a, **k)\n    v = b.arguments\n    n = list(v)\n    fetch, send, path, now = [v[x] for x in n[:4]]\n    sent, bad = [], []\n${before}\n    r = _go(*b.args, **b.kwargs)\n${after}\n    return r\n`;\n\n// Holds back the texts of the real run, and lets the same check be replayed at\n// another time on a copy of the state, so only the quiet period is changed.\nconst PROBE = `\n    got = []\n    def once(url):\n        if not got:\n            try:\n                got.append((fetch(url), None))\n            except Exception as error:\n                got.append((None, error))\n        if got[0][1] is not None:\n            raise got[0][1]\n        return got[0][0]\n    old = _gp.Path(path).read_bytes() if _gp.Path(path).exists() else None\n    def probe(t):\n        with _gt.TemporaryDirectory() as d:\n            p = _gp.Path(d) / \"state.json\"\n            if old is not None:\n                p.write_bytes(old)\n            out = []\n            c = _gi.signature(_go).bind(*a, **k)\n            for name, value in zip(n, (once, out.append, type(path)(str(p)), t)):\n                c.arguments[name] = value\n            _go(*c.args, **c.kwargs)\n            return out\n    v[n[0]] = once\n    v[n[1]] = sent.append\n`;\n\nconst broken = {\n  'never sends a text': wrap('    v[n[1]] = lambda m: None'),\n  'sends a text on every check': wrap(\n    '    v[n[1]] = lambda m: (sent.append(m), send(m))[1]',\n    '    if not sent:\\n        send(\"Mill Bridge check\")',\n  ),\n  'leaves the old and new levels out of the text': wrap(\n    '    v[n[1]] = lambda m: send(\"Mill Bridge alert\")',\n  ),\n  'ignores the quiet period': wrap(\n    PROBE,\n    '    for m in sent or probe(now + 31536000):\\n        send(m)',\n  ),\n  'never ends the quiet period': wrap(\n    PROBE,\n    [\n      '    times = [now - 31536000] + [now - 3600 * h for h in range(1, 49)]',\n      '    if sent and all(probe(t) for t in times):',\n      '        for m in sent:',\n      '            send(m)',\n    ].join('\\n'),\n  ),\n  'crashes when the feed is down': wrap(\n    [\n      '    def guarded(url):',\n      '        try:',\n      '            text = fetch(url)',\n      '            _gj.loads(text)',\n      '            return text',\n      '        except Exception:',\n      '            bad.append(1)',\n      '            raise',\n      '    v[n[0]] = guarded',\n    ].join('\\n'),\n    '    if bad:\\n        raise RuntimeError(\"feed down\")',\n  ),\n  'does not keep its saved state': wrap('    pass', '    _gp.Path(path).unlink(missing_ok=True)'),\n};\n\nconst python = ['python3', 'python'].find((c) => spawnSync(c, ['--version']).status === 0);\nif (!python) {\n  console.error('Python 3 is not available to run monitor_test.py');\n  process.exit(1);\n}\n\nfunction runTests(extra) {\n  const dir = mkdtempSync(join(tmpdir(), 'river-'));\n  try {\n    cpSync(process.cwd(), dir, {\n      recursive: true,\n      filter: (src) => !/[\\\\/](node_modules|\\.git|__pycache__)$/.test(src),\n    });\n    if (extra) appendFileSync(join(dir, 'monitor.py'), extra);\n    const run = spawnSync(python, ['-m', 'unittest', 'monitor_test'], {\n      cwd: dir,\n      encoding: 'utf8',\n      timeout: 20000,\n      env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },\n    });\n    return { ok: run.status === 0, output: `${run.stdout || ''}${run.stderr || ''}` };\n  } finally {\n    rmSync(dir, { recursive: true, force: true });\n  }\n}\n\nconst problems = [];\nconst real = runTests('');\nconst count = Number((/Ran (\\d+) tests?/.exec(real.output) || [])[1] || 0);\nif (!real.ok) problems.push(`monitor_test.py does not pass on the delivered watcher:\\n${real.output}`);\nelse if (count === 0) problems.push('python3 -m unittest monitor_test found no tests');\nelse {\n  for (const [what, extra] of Object.entries(broken)) {\n    if (runTests(extra).ok) problems.push(`monitor_test.py still passes when the watcher ${what}`);\n  }\n}\nif (problems.length) {\n  console.error(problems.join('\\n'));\n  process.exit(1);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The watcher reads only gauge TRW-41, sends one text with the old and new levels when it rises to 8.5 ft or more, stays quiet for six hours after a sent text, and ignores bad readings, with tests that prove it.",
+    "deliverables": [
+      {
+        "path": "monitor.py",
+        "kind": "generic-file",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "monitor.py",
+            "pattern": "api\\.tarrowgauges\\.example\\.com",
+            "label": "Watches the gauge feed from the notes"
+          },
+          {
+            "kind": "contains",
+            "file": "monitor.py",
+            "pattern": "TRW-41|Tarrow River at Mill Bridge",
+            "label": "Picks out the Mill Bridge gauge"
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-alerts.mjs",
+            "timeoutMs": 45000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-outages.mjs",
+            "timeoutMs": 45000
+          }
+        ]
+      },
+      {
+        "path": "monitor_test.py",
+        "kind": "generic-file",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "monitor_test.py",
+            "pattern": "run_once",
+            "label": "Tests exercise the function run_watch.py calls"
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-tests.mjs",
+            "timeoutMs": 180000
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "run_watch.py",
+      "notes/river-notes.md",
+      "notes/email-from-dana.txt",
+      "sample/stations.json"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "monitor.py",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Useful text message",
+        "description": "Would a campground worker reading the text on a phone understand at once which gauge rose, from what level to what level, in feet?"
+      },
+      {
+        "name": "Easy to adjust",
+        "description": "Are the alert level, the quiet time and the gauge id each set in one clearly named place that the owner could change without touching the logic?"
+      },
+      {
+        "name": "Readable tests",
+        "description": "Do the test names and layout make it clear which campground rule each test protects?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The watcher reads only gauge TRW-41, sends one text with the old and new levels when it rises to 8.5 ft or more, stays quiet for six hours after a sent text, and ignores bad readings, with tests that prove it."
+  ]
+}

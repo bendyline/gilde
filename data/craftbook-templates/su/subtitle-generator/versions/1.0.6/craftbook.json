@@ -1,0 +1,404 @@
+{
+  "id": "subtitle-generator",
+  "name": "Subtitle & Caption Generator",
+  "description": "Generate time-synced subtitles/captions for a video in a standard caption format (SRT or WebVTT), so the video is accessible and watchable without sound. Scopes the caption format and timing/reading-speed rules FIRST, transcribes the audio with precise word timings, then formats those into properly cued, line-length-limited caption cues. The transcribe-then-format split is deliberate: getting accurate text and timings is a different skill from chunking them into readable, on-screen-friendly cues that respect reading speed and never overlap.",
+  "entryStepId": "scope",
+  "triggers": [
+    "generate subtitles",
+    "make captions for a video",
+    "create an srt file",
+    "add closed captions",
+    "subtitle this video"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "A caption file for the whole video, in valid SRT or WebVTT, that a player can load and a viewer can follow without sound: accurate words, in sync with the audio, in short readable cues that never overlap.",
+    "deliverables": [
+      {
+        "id": "captions",
+        "path": "captions.srt",
+        "kind": "generic-file",
+        "description": "The time-synced captions, in the video's spoken language unless another is asked for. Plain caption text only: cues separated by blank lines, each a \"start --> end\" timecode line followed by one or two lines of text"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "caption-file",
+        "kind": "acceptance",
+        "text": "captions.srt holds real caption cues: a \"start --> end\" timecode line with the caption text on the line below it",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "captions.srt",
+            "bytes": 100
+          },
+          {
+            "kind": "sniff",
+            "file": "captions.srt",
+            "sniff": "nonempty"
+          },
+          {
+            "kind": "contains",
+            "file": "captions.srt",
+            "pattern": "(?:\\d{2,}:)?\\d{2}:\\d{2}[,.]\\d{3}[ \\t]+-->[ \\t]+(?:\\d{2,}:)?\\d{2}:\\d{2}[,.]\\d{3}[^\\r\\n]*\\r?\\n[ \\t]*\\S",
+            "label": "a timed cue with caption text under it"
+          }
+        ]
+      },
+      {
+        "id": "timecode-format",
+        "kind": "acceptance",
+        "text": "Every timecode line is exact: \"HH:MM:SS,mmm --> HH:MM:SS,mmm\" in SRT, or \"HH:MM:SS.mmm --> HH:MM:SS.mmm\" in WebVTT. The file has no Markdown code fences",
+        "checks": [
+          {
+            "kind": "notContains",
+            "file": "captions.srt",
+            "pattern": "^(?![ \\t]*(?:\\d{2,}:)?\\d{2}:\\d{2}[,.]\\d{3}[ \\t]+-->[ \\t]+(?:\\d{2,}:)?\\d{2}:\\d{2}[,.]\\d{3}(?:[ \\t]|$)).*-->",
+            "flags": "m",
+            "label": "a malformed timecode line"
+          },
+          {
+            "kind": "notContains",
+            "file": "captions.srt",
+            "pattern": "^[ \\t]*```",
+            "flags": "m",
+            "label": "a Markdown code fence"
+          }
+        ]
+      },
+      {
+        "id": "player-valid",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "The file follows one format throughout: SRT has no header and numbers its cues 1, 2, 3 with no gap or repeat; WebVTT opens with a \"WEBVTT\" line",
+        "judge": {
+          "rubric": "Does the file follow one caption format throughout, with sequential cue numbers and no header for SRT, or a WEBVTT first line for WebVTT, so a player would load it?"
+        }
+      },
+      {
+        "id": "full-coverage",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "The captions cover the whole recording: no speech is dropped, and the last cue ends at or just before the end of the video",
+        "judge": {
+          "rubric": "Do the captions cover all the speech from start to finish, with the last cue ending at or just before the end of the video?"
+        }
+      },
+      {
+        "id": "no-overlap",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Timecodes only move forward: each cue ends after it starts, and a small gap separates it from the next so no two overlap",
+        "judge": {
+          "rubric": "Does every cue end after it starts and before the next one begins, with times that never go backward?"
+        }
+      },
+      {
+        "id": "readable-cues",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Each cue has at most 2 lines of about 42 characters, stays up about 1 to 7 seconds, and reads at under about 17 characters per second. Long speech splits at natural pauses",
+        "judge": {
+          "rubric": "Do the cues keep to 2 lines of about 42 characters, 1 to 7 seconds on screen and under about 17 characters per second, with breaks at natural pauses?"
+        }
+      },
+      {
+        "id": "accurate-sync",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The words match what is said, with nothing invented, and each cue appears as its words are spoken. Timings come from the audio, not guesses",
+        "judge": {
+          "rubric": "Where cues are compared with the audio, does the text match what is said and appear when it is spoken?"
+        }
+      },
+      {
+        "id": "sound-and-speakers",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Non-speech sounds that matter are marked in one consistent style, such as [music] or [applause], and speakers are identified when there is more than one",
+        "judge": {
+          "rubric": "Are meaningful non-speech sounds marked consistently, and can a viewer without sound tell who is speaking when there are several speakers?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Scope the captions",
+      "description": "format (SRT/VTT), timing rules, line limits, language",
+      "prompt": "Lock the caption rules BEFORE generating. Step 1: record the source video (path, duration) and the language. Step 2: pick the format — SRT (`HH:MM:SS,mmm`) or WebVTT (`HH:MM:SS.mmm` with a `WEBVTT` header). Step 3: set readability rules: max ~42 chars per line, max 2 lines per cue, min ~1s and max ~7s per cue, reading speed under ~17 chars/second, and a small gap between cues so none overlap. Step 4: decide how to handle non-speech (e.g. `[music]`, `[applause]`) and speaker IDs if multiple speakers. Write an acceptance-criteria checklist (valid SRT/VTT that a player can load, sequential cue numbering, monotonic non-overlapping timecodes, lines within the char limit, last cue ends near video duration) and decisions to `{{workPath}}/scope.md` via write_task_note AND to the produces path.\n\nThe deliverable `{{workPath}}/scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "planner",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/scope.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "transcribe"
+    },
+    {
+      "id": "transcribe",
+      "name": "Transcribe with timings",
+      "description": "STT the audio into word/segment timestamps",
+      "prompt": "Produce timed text the formatter can chunk. Step 1: extract/take the audio track and run speech-to-text over the WHOLE recording to get segments with start/end timestamps (word-level if the engine supports it — it makes cue splitting far cleaner). Step 2: keep timestamps monotonic across any chunk boundaries. Step 3: mark non-speech events per the scope rules. Step 4: write the raw timed segments to `{{workPath}}/timed-segments.json` (each: text, start, end) via write_task_note and the produces path so the format phase has structured input, not prose. Do not chunk into final cues yet — that is the next phase. On a loop-back from format, fix timing/coverage gaps here only if the issue is bad source timings.\n\nThe deliverable `{{workPath}}/timed-segments.json` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/timed-segments.json",
+        "minBytes": 1,
+        "sniff": "json-valid",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/timed-segments.json",
+            "bytes": 2,
+            "artifact": true
+          }
+        ],
+        "onReject": "transcribe",
+        "maxAttempts": 3
+      },
+      "next": "format"
+    },
+    {
+      "id": "format",
+      "name": "Format the caption file",
+      "description": "chunk timed text into valid SRT/VTT cues",
+      "prompt": "Turn timed segments into a valid caption file. Step 1: emit the format header (none for SRT; `WEBVTT` for VTT). Step 2: walk the timed segments and pack words into cues that respect the scope's char/line/duration/reading-speed limits — split a long segment into multiple cues at natural pauses, splitting timecodes proportionally. Step 3: number cues sequentially (SRT) and write each cue's `start --> end` timecode in the EXACT format, then 1-2 text lines. Step 4: ensure no two cues overlap and the last cue ends at/just before the video duration. Step 5: write `captions.srt` (or `.vtt`) and validate it parses (try loading it, or re-parse the structure). write_task_note the caption path and cue count. On a loop-back, fix only the flagged cues (overlap, over-long lines, bad timecode format).",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "captions.srt",
+        "minBytes": 1,
+        "sniff": "nonempty"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "captions.srt",
+            "bytes": 200
+          },
+          {
+            "kind": "sniff",
+            "file": "captions.srt",
+            "sniff": "nonempty"
+          }
+        ],
+        "onReject": "format",
+        "maxAttempts": 4
+      },
+      "next": "evaluate"
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Validate the caption file like a player would. Step 1: parse it — valid header (VTT), sequential numbering (SRT), and every timecode in the exact `HH:MM:SS,mmm`/`.mmm` format (PASS/FAIL). Step 2: confirm timecodes are monotonic and NO two cues overlap. Step 3: confirm cue durations and line lengths are within the scoped limits (sample several). Step 4: confirm the final cue ends within a small margin of the video duration (no dropped tail). Step 5: spot-check 3 cues against the audio if possible — text and timing align. Write PASS/FAIL per criterion.\n\nThen record your verdict — this is the whole point of the loop:\n\n1. If any criterion fails, first write the specific gaps to the task notes with `write_task_note`: which file, which part, and what is missing. The \"Format the caption file\" step reads them when it fixes the work.\n2. When you have graded every criterion, write `{{workPath}}/verdict.md` with `write_artifact`. One line per criterion and no preamble: the criterion, its one-line reason, then PASS or FAIL as the last word on the line. Writing verdict.md completes this step.\n\nThe runtime routes on the verdict: every line PASS moves the task to \"Finish\"; any FAIL sends it back to \"Format the caption file\" to fix those gaps, and a review that keeps failing pauses the task for the user. Mark a criterion PASS only when it is met. The build phase's completion gate already blocked a grossly-incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "consumes": [
+        {
+          "file": "captions.srt"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bPASS\\b(?!\\s*/)",
+            "label": "the verdict marks its criteria PASS",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bFAIL\\b(?!\\s*/)",
+            "label": "no criterion is marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "format",
+        "maxAttempts": 3
+      },
+      "next": "finish"
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "terminal": true
+    }
+  ],
+  "version": "1.0.6",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

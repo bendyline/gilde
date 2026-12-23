@@ -1,0 +1,436 @@
+{
+  "id": "annual-document-review",
+  "name": "Annual Document Review",
+  "description": "Walk a life binder's document roster once a year: inventory what is present and missing, confirm each present document is still current (right beneficiaries, right address, not expired), record the review so staleness tracking resets, and produce a prioritized to-do for the gaps. Locks the currency criteria per document kind FIRST, then verifies each record, then reports — so the binder's completeness claim is re-earned annually instead of rotting silently. Use for annual life-binder reviews, estate document checkups, 'is our paperwork still right', and insurance/beneficiary reviews.",
+  "entryStepId": "scope",
+  "triggers": [
+    "annual document review",
+    "review the binder",
+    "check our documents",
+    "is our paperwork current",
+    "beneficiary review"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "A calm, practical health report on the life binder: how many documents on the full roster are in place and current, what the owner confirmed this review, and a to-do for every gap, ranked by what happens to the family if that document is needed and wrong.",
+    "inputs": [
+      {
+        "path": "documents.json",
+        "required": true
+      }
+    ],
+    "deliverables": [
+      {
+        "id": "report",
+        "path": "{{workPath}}/report.md",
+        "artifact": true,
+        "kind": "markdown-report",
+        "description": "The binder health report: a headline count of current documents out of the full roster, one line per document verified current, the ranked to-do for out-of-date, missing and deferred documents, and the next review date"
+      }
+    ],
+    "grounding": {
+      "citationStyle": "any"
+    },
+    "criteria": [
+      {
+        "id": "report-written",
+        "kind": "acceptance",
+        "text": "The report is a Markdown document organized under headings",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/report.md",
+            "bytes": 90,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/report.md",
+            "pattern": "(?:^|\\n)#{1,6}\\s+\\S",
+            "flags": "i",
+            "label": "at least one markdown heading",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "next-review",
+        "kind": "acceptance",
+        "text": "It gives a \"Next review\" date one year out",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/report.md",
+            "pattern": "next\\s+(?:[\\w-]+\\s+){0,3}(?:review|check)|review(?:ed)?\\s+(?:is\\s+)?(?:again|next|due|by|on)\\b|revisit",
+            "flags": "i",
+            "label": "the next review date",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "whole-roster",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Every record in documents.json is accounted for as current, out of date (with what is wrong), missing, or explicitly deferred, and the headline count matches",
+        "judge": {
+          "rubric": "Is every documents.json record reported as current, out of date with the reason, missing, or deferred, with a headline count that matches?"
+        }
+      },
+      {
+        "id": "reviews-recorded",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Each document the owner confirmed current has today's review recorded with the binder's own tools, or as its reviewedAt date in documents.json when there are none. An unconfirmed document keeps its old date, and nothing else in the workspace changes.",
+        "judge": {
+          "rubric": "Is a review recorded or listed for every document confirmed current, and for no other, with workspace files left unedited?"
+        }
+      },
+      {
+        "id": "confirmed-only",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "It states only what the owner or a dated record confirmed. Finding a document proves only where it is; unexamined legal status, ownership or terms are open questions, never guesses.",
+        "judge": {
+          "rubric": "Does every statement that a document is current or valid rest on the owner's answer or a dated record, with everything unexamined shown as an open question?"
+        }
+      },
+      {
+        "id": "grounded",
+        "kind": "quality",
+        "text": "Roster dates, numbers and quotes match documents.json. Give this review's date once, not on every line, and attribute facts the owner supplied to the owner.",
+        "checks": [
+          {
+            "kind": "claimsGrounded",
+            "file": "{{workPath}}/report.md",
+            "sources": [
+              "documents.json"
+            ],
+            "maxUncited": 5,
+            "artifact": true
+          }
+        ],
+        "enforce": "advisory"
+      },
+      {
+        "id": "currency-by-kind",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Currency is judged by kind: a will fits today's family and executor; insurance has the right coverage and beneficiaries; contacts and password locations were verified within the year. Expired or superseded is not current.",
+        "judge": {
+          "rubric": "Is each document judged by questions that fit its kind, with nothing expired or superseded called current?"
+        }
+      },
+      {
+        "id": "ranked-todo",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The to-do is ordered by consequence to the family, not alphabetically, and says why. Each item names who acts and a concrete next step (who to call, what to draft), not just \"get one\".",
+        "judge": {
+          "rubric": "Is the to-do ranked by consequence with a stated reason, and does every item name who acts and a concrete next step?"
+        }
+      },
+      {
+        "id": "tone",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The tone is calm and practical, fit for a family reading it on a hard day",
+        "judge": {
+          "rubric": "Would a family member under stress find the report calm, clear and practical?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Scope the review",
+      "description": "inventory the roster, currency criteria per document kind",
+      "prompt": "Define the review before checking anything. Step 1: read documents.json from the workspace and inventory the roster — which documents are present, which are missing, and when each present one was last reviewed. Step 2: define the currency criteria per document kind — e.g. a will is current if it reflects today's family situation and executor; insurance is current if coverage amounts and beneficiaries are right; contact lists and password locations are current if verified within the year; anything expired or superseded is not current. Step 3: define what counts as done for a missing document — a concrete next step (who to call, what to draft), not just 'get one'. Step 4: write an acceptance-criteria checklist ('every roster record verified with the owner or explicitly deferred', 'every verified document gets its review recorded so staleness resets', 'every missing document has a named next step', 'the report ranks gaps by consequence, not alphabetically'). Call write_task_note with the inventory counts + criteria + checklist and write {{workPath}}/scope.md.\n\nThe deliverable `{{workPath}}/scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "reviewer",
+      "advanceWhen": {
+        "file": "{{workPath}}/scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/scope.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "verify",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      }
+    },
+    {
+      "id": "verify",
+      "name": "Verify each document",
+      "description": "walk the roster with the owner, record reviews, list gaps",
+      "prompt": "Verify the roster against the locked criteria. Step 1: walk each present document with the owner — ask the kind-specific currency questions from the scope and record the answer. Step 2: for each document confirmed current, record the review through the project's binder capabilities (or note the update for documents.json) so the reviewedAt tracking resets. Step 3: for each document that fails its criteria, record what specifically is out of date. Step 4: for each missing document, confirm the next step with the owner and capture it. Step 5: write the structured results — verified, out-of-date (with why), missing (with next step) — to {{workPath}}/verify.md, and call write_task_note with the counts per bucket.\n\nThe deliverable `{{workPath}}/verify.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "reviewer",
+      "advanceWhen": {
+        "file": "{{workPath}}/verify.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/verify.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/verify.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "verify",
+        "maxAttempts": 3
+      },
+      "next": "report",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      }
+    },
+    {
+      "id": "report",
+      "name": "Write the binder report",
+      "description": "binder health report with a ranked to-do",
+      "prompt": "Write the binder health report from the verification. Step 1: open with the headline — how many documents are in place and current, out of the full roster. Step 2: list what was verified current this review, one line each. Step 3: give the ranked to-do — out-of-date and missing documents ordered by consequence (what happens to the family if this one is needed and wrong), each with its concrete next step and who acts. Step 4: note the next review date one year out. Step 5: keep the tone calm and practical — the binder exists to make a hard day easier, and the report should read that way. Write {{workPath}}/report.md and call write_task_note with the report path and the to-do count. State exactly what the owner or a dated record confirmed. Locating a document proves its whereabouts. Treat its legal status, ownership, terms and other unexamined details as open questions.\n\nThe deliverable `{{workPath}}/report.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "copywriter",
+      "advanceWhen": {
+        "file": "{{workPath}}/report.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/report.md",
+            "bytes": 180,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/report.md",
+            "pattern": "(?:^|\\n)#{1,3}\\s+\\S",
+            "flags": "i",
+            "label": "at least one markdown heading",
+            "artifact": true
+          }
+        ],
+        "onReject": "report",
+        "maxAttempts": 4
+      },
+      "next": "evaluate",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      }
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Open {{workPath}}/report.md and {{workPath}}/verify.md and verify every criterion from {{workPath}}/scope.md: every roster record was verified or explicitly deferred, every verified document had its review recorded (spot-check two against the roster), every missing or out-of-date document carries a concrete named next step, and the to-do is ranked by consequence with a stated rationale. Write PASS/FAIL per criterion; on any failure, name the gap and loop back to report.\n\nThe deliverable lives in the project's artifacts drawer — open `{{workPath}}/report.md` with `read_artifact`, not `read_file`.\n\nThen write your verdict to the artifact `{{task.dir}}/verdict.md` with `write_artifact`: one line per acceptance criterion, each marked **PASS** or **FAIL**, and for every FAIL the specific gap to fix. Then call `advance_task_step({ ref, stepId: \"evaluate\" })` with no target.\n\nThe runtime routes on what you wrote: every criterion PASS → finish; any FAIL → back to `report`, where the builder fixes exactly the gaps you named. Mark PASS only for a criterion you actually checked. The build phase's completion gate already blocked a grossly incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "consumes": [
+        {
+          "file": "{{workPath}}/report.md",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{task.dir}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bPASS\\b",
+            "label": "verdict lists passing criteria",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bFAIL\\b",
+            "label": "no criterion marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "report",
+        "maxAttempts": 3
+      },
+      "next": "finish",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      }
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "terminal": true,
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      }
+    }
+  ],
+  "version": "1.0.6",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Speed up the depot app's slow queries",
+  "objective": "The migration adds exactly three SQLite indexes that serve the current late list, latest scan and email lookup queries, each with a rollback, and adds nothing for the retired report or the already indexed history query.",
+  "tags": [
+    "data"
+  ],
+  "prompt": "Our depot app has gotten slow and the depot managers are complaining about it every morning. The slow query export is in db/slow-queries.txt, the SQL the app runs now is in src/queries.mjs, and docs/notes.md has what the team has said about it. Please work out which indexes we really need and write them up in migrations/add_indexes.sql so I can apply it to depot.db this weekend, with a way to undo each one.",
+  "setup": {
+    "projectName": "Speed up the depot app's slow queries",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "db/schema.sql",
+        "surface": "workspace",
+        "content": "-- depot.db (SQLite), schema as of 9 December 2026\nCREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  account_no TEXT NOT NULL,\n  name TEXT NOT NULL,\n  email TEXT NOT NULL            -- stored the way the customer typed it\n);\n-- used by the nightly account import (exact match)\nCREATE INDEX idx_customers_email ON customers (email);\n\nCREATE TABLE shipments (\n  id INTEGER PRIMARY KEY,\n  reference TEXT NOT NULL,\n  customer_id INTEGER NOT NULL REFERENCES customers (id),\n  origin_depot_id INTEGER NOT NULL,\n  dest_depot_id INTEGER NOT NULL,\n  status TEXT NOT NULL,          -- booked, in_transit, delivered, returned\n  created_at TEXT NOT NULL,\n  promised_at TEXT NOT NULL,\n  weight_g INTEGER NOT NULL\n);\nCREATE INDEX idx_shipments_customer ON shipments (customer_id, created_at);\n\nCREATE TABLE scan_events (\n  id INTEGER PRIMARY KEY,\n  shipment_id INTEGER NOT NULL REFERENCES shipments (id),\n  depot_id INTEGER NOT NULL,\n  scanned_by TEXT NOT NULL,\n  event_code TEXT NOT NULL,\n  scanned_at TEXT NOT NULL\n);\n"
+      },
+      {
+        "path": "db/slow-queries.txt",
+        "surface": "workspace",
+        "content": "Slow query export, depot.db, live server\nPeriod: 23 November to 2 December 2026     Threshold: 200 ms\n\n#1  mean 910 ms   calls 4,120   (late list)\nSELECT id, reference, customer_id, created_at FROM shipments\nWHERE origin_depot_id = ? AND status = 'in_transit' AND created_at < ?\nORDER BY created_at\n\n#2  mean 1,480 ms   calls 22,600   (latest scan)\nSELECT event_code, depot_id, scanned_at FROM scan_events\nWHERE shipment_id = ? ORDER BY scanned_at DESC LIMIT 1\n\n#3  mean 1,900 ms   calls 310   (scanner report)\nSELECT scanned_by, count(*) AS scans FROM scan_events\nWHERE scanned_at >= ? GROUP BY scanned_by\n\n#4  mean 260 ms   calls 5,870   (find customer by email)\nSELECT id, account_no, name FROM customers\nWHERE lower(email) = lower(?)\n\n#5  mean 640 ms   calls 1,950   (customer history)\nSELECT id, reference, status, created_at FROM shipments\nWHERE customer_id = ? ORDER BY created_at DESC LIMIT 20\n"
+      },
+      {
+        "path": "docs/notes.md",
+        "surface": "workspace",
+        "content": "# Slow app: notes from the team\n\n**Priya, Dec 3.** Export is in db/slow-queries.txt. #5 was bad because the live server never got idx_shipments_customer. I put it on that same evening, and it is in schema.sql.\n\n**Tom, Dec 9.** Today's release changed the late list. It used to go by where a parcel came from and when it was booked, which was no use to the depot waiting for it. src/queries.mjs has the version that is live now.\n\n**Priya, Dec 10.** Go easy on scan_events. The handhelds write about 2 million rows a day to it, and every index slows the scanners down. I can live with one more index there, not two.\n\n**Tom, Dec 11.** The scanner report gets switched off on Dec 18 and nobody is replacing it. The query stays in queries.mjs until I tidy up in January.\n\n**Priya, Dec 11.** Pallet shipments can have 4,000+ scans each, so the latest scan lookup should not have to sort them on every page view.\n\n**Tom, Dec 14.** Some households share one email address across two accounts. That is allowed, and the lookup shows both.\n\n**Priya, Dec 15.** We apply a migration by running the whole .sql file against depot.db, top to bottom. Keep the undo statements commented out or they will run too. `node scripts/plans.mjs` builds a practice copy and prints plans and timings. Add the path of a .sql file to apply it first.\n"
+      },
+      {
+        "path": "src/queries.mjs",
+        "surface": "workspace",
+        "content": "// SQL the depot app sends to depot.db. The params are samples for scripts/plans.mjs.\nexport const queries = {\n  lateList: {\n    sql: `SELECT id, reference, customer_id, promised_at FROM shipments\n      WHERE dest_depot_id = ? AND status = 'in_transit' AND promised_at < ?\n      ORDER BY promised_at`,\n    params: [4, '2026-03-01'],\n  },\n  latestScan: {\n    sql: `SELECT event_code, depot_id, scanned_at FROM scan_events\n      WHERE shipment_id = ? ORDER BY scanned_at DESC LIMIT 1`,\n    params: [4210],\n  },\n  scannerReport: {\n    sql: `SELECT scanned_by, count(*) AS scans FROM scan_events\n      WHERE scanned_at >= ? GROUP BY scanned_by`,\n    params: ['2026-05-01'],\n  },\n  customerByEmail: {\n    sql: `SELECT id, account_no, name FROM customers\n      WHERE lower(email) = lower(?)`,\n    params: ['contact812@Example.com'],\n  },\n  customerHistory: {\n    sql: `SELECT id, reference, status, created_at FROM shipments\n      WHERE customer_id = ? ORDER BY created_at DESC LIMIT 20`,\n    params: [812],\n  },\n};\n"
+      },
+      {
+        "path": "scripts/plans.mjs",
+        "surface": "workspace",
+        "content": "// node scripts/plans.mjs [file.sql]   (run from the project folder, Node 24)\nimport { readFileSync } from 'node:fs';\nimport { DatabaseSync } from 'node:sqlite';\nimport { queries } from '../src/queries.mjs';\n\nconst db = new DatabaseSync(':memory:');\ndb.exec(readFileSync('db/schema.sql', 'utf8'));\nconst fill = (count, insert) =>\n  db.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${count}) ${insert}`);\n\nfill(20000, `INSERT INTO customers SELECT i, 'LP-' || (100000 + i), 'Customer ' || i,\n  'Contact' || (CASE WHEN i % 400 = 0 THEN i - 1 ELSE i END) || '@example.com' FROM n`);\nfill(60000, `INSERT INTO shipments SELECT i, 'SHP-' || i, 1 + (i * 7919) % 20000, 1 + i % 12,\n  1 + (i / 12) % 12,\n  CASE i % 20 WHEN 0 THEN 'in_transit' WHEN 1 THEN 'booked' WHEN 2 THEN 'returned' ELSE 'delivered' END,\n  date('2026-01-01', '+' || (i % 240) || ' days'),\n  date('2026-01-01', '+' || (i % 240 + 3) || ' days'), 200 + i % 9000 FROM n`);\nfill(240000, `INSERT INTO scan_events SELECT i, 1 + i % 60000, 1 + i % 12, 'handheld-' || (i % 90),\n  'SCAN', datetime('2026-01-01', '+' || i || ' minutes') FROM n`);\n\nconst file = process.argv[2];\nif (file) db.exec(readFileSync(file, 'utf8'));\n\nfor (const [name, { sql, params }] of Object.entries(queries)) {\n  const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params);\n  const statement = db.prepare(sql);\n  const start = performance.now();\n  for (let run = 0; run < 20; run += 1) statement.all(...params);\n  const mean = (performance.now() - start) / 20;\n  console.log(`${name}: ${mean.toFixed(3)} ms`);\n  for (const row of plan) console.log(`  ${row.detail}`);\n}\n"
+      },
+      {
+        "path": "grader/check-indexes.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\nimport { resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nprocess.removeAllListeners('warning');\nconst { DatabaseSync } = await import('node:sqlite');\nconst { queries } = await import(pathToFileURL(resolve('src/queries.mjs')).href);\n\nconst fail = (message) => {\n  console.error(message);\n  process.exit(1);\n};\n\nconst text = readFileSync('migrations/add_indexes.sql', 'utf8');\nconst db = new DatabaseSync(':memory:');\ndb.exec(readFileSync('db/schema.sql', 'utf8'));\nconst listIndexes = () =>\n  db.prepare(\"SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL\").all();\nconst existing = new Set(listIndexes().map((row) => row.name.toLowerCase()));\n\nconst statements = text\n  .replace(/--[^\\n]*|\\/\\*[\\s\\S]*?\\*\\//g, ' ')\n  .split(';')\n  .map((part) => part.trim())\n  .filter(Boolean);\n\nfor (const statement of statements) {\n  if (/^(begin|commit|end|analyze|pragma|explain|select)\\b/i.test(statement)) continue;\n  if (/^drop\\s+index\\b/i.test(statement)) {\n    const name = statement\n      .replace(/^drop\\s+index\\s+(if\\s+exists\\s+)?/i, '')\n      .replace(/[\"'`\\[\\]]/g, '')\n      .replace(/^main\\./i, '')\n      .trim()\n      .toLowerCase();\n    if (existing.has(name)) fail(`The migration drops the existing index ${name}`);\n    continue;\n  }\n  if (/^create\\s+unique\\b/i.test(statement)) fail(`A UNIQUE index adds a rule nobody asked for: ${statement}`);\n  if (!/^create\\s+index\\b/i.test(statement)) fail(`The migration does more than add indexes: ${statement}`);\n  try {\n    db.exec(statement);\n  } catch (error) {\n    fail(`SQLite rejects this statement: ${statement}\\n${error.message}`);\n  }\n}\n\nconst added = listIndexes().filter((row) => !existing.has(row.name.toLowerCase()));\nconst onlyIndexOn = (table) => {\n  const found = added.filter((row) => row.tbl_name.toLowerCase() === table);\n  if (found.length !== 1) fail(`Expected exactly one new index on ${table}, found ${found.length}`);\n  return found[0];\n};\n\nconst targets = [\n  ['lateList', 'shipments'],\n  ['latestScan', 'scan_events'],\n  ['customerByEmail', 'customers'],\n];\nfor (const [queryName, table] of targets) {\n  const index = onlyIndexOn(table);\n  const plan = db.prepare(`EXPLAIN QUERY PLAN ${queries[queryName].sql}`).all().map((row) => row.detail);\n  const shown = plan.join(' | ');\n  if (plan.some((line) => /^SCAN\\b/.test(line))) fail(`${queryName} still scans the whole table: ${shown}`);\n  if (plan.some((line) => /^USE TEMP B-TREE/.test(line))) fail(`${queryName} still sorts its rows: ${shown}`);\n  const search = plan.find((line) => line.includes(`INDEX ${index.name} (`));\n  if (!search) fail(`${queryName} does not use ${index.name}: ${shown}`);\n  if (queryName === 'lateList') {\n    const partialOnStatus = /\\bwhere\\b[\\s\\S]*\\bstatus\\b/i.test(index.sql);\n    if (!search.includes('dest_depot_id=?')) fail(`lateList does not seek on dest_depot_id: ${shown}`);\n    if (!search.includes('promised_at<?')) fail(`lateList does not seek on promised_at: ${shown}`);\n    if (!search.includes('status=?') && !partialOnStatus) fail(`lateList does not seek on status: ${shown}`);\n  }\n}\nif (added.length !== targets.length) fail(`Expected 3 new indexes, found ${added.length}`);\n\nfor (const { name } of added) {\n  const safeName = name.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');\n  const drop = new RegExp(`drop\\\\s+index\\\\s+(?:if\\\\s+exists\\\\s+)?(?:main\\\\.)?[\"'\\`\\\\[]?${safeName}(?![\\\\w$])`, 'i');\n  if (!drop.test(text)) fail(`No DROP INDEX rollback for ${name}`);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The migration adds exactly three SQLite indexes that serve the current late list, latest scan and email lookup queries, each with a rollback, and adds nothing for the retired report or the already indexed history query.",
+    "deliverables": [
+      {
+        "path": "migrations/add_indexes.sql",
+        "kind": "generic-file",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-indexes.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "contains",
+            "file": "migrations/add_indexes.sql",
+            "pattern": "\\bon\\s+\\W?shipments\\W?\\s*\\([^;]*?\\bdest_depot_id\\b[^;]*?\\bpromised_at\\b",
+            "flags": "i",
+            "label": "the shipments index covers destination depot, then promised date"
+          },
+          {
+            "kind": "contains",
+            "file": "migrations/add_indexes.sql",
+            "pattern": "\\bon\\s+\\W?scan_events\\W?\\s*\\([^;]*?\\bshipment_id\\b[^;]*?\\bscanned_at\\b",
+            "flags": "i",
+            "label": "the scan_events index covers shipment, then scan time"
+          },
+          {
+            "kind": "contains",
+            "file": "migrations/add_indexes.sql",
+            "pattern": "\\bon\\s+\\W?customers\\W?\\s*\\([^;]*?\\blower\\s*\\(\\s*\\W?email\\b",
+            "flags": "i",
+            "label": "the customers index is on lower(email)"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "db/schema.sql",
+      "db/slow-queries.txt",
+      "docs/notes.md",
+      "src/queries.mjs",
+      "scripts/plans.mjs"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "migrations/add_indexes.sql",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Reasons are clear",
+        "description": "Does the file say, for each index, which query it serves and why the columns are in that order?"
+      },
+      {
+        "name": "Omissions explained",
+        "description": "Does the file say why the scanner report and the customer history query get no new index?"
+      },
+      {
+        "name": "Write cost acknowledged",
+        "description": "Does the file acknowledge what the new scan_events index costs the handheld scanners' writes?"
+      },
+      {
+        "name": "Safe to apply",
+        "description": "Could the person run the whole file against depot.db as it stands and find the undo statement for each index easily?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The migration adds exactly three SQLite indexes that serve the current late list, latest scan and email lookup queries, each with a rollback, and adds nothing for the retired report or the already indexed history query."
+  ]
+}

@@ -29,11 +29,15 @@ A craftbook is a step-by-step playbook a gezel follows. To add one:
 4. Write `versions/1.0.0/craftbook.json` — the full doc: `id`, `name`,
    `description`, `entryStepId`, `triggers`, `toolsets`, `steps` (every
    step needs an explicit `id`), `version`, `releasedAt`.
-5. Write `versions/1.0.0/test.json` — the eval sidecar (objective, prompt,
-   setup, mocks, success criteria, rubric). Craftbooks without evals are
-   hard to keep honest; see
-   [docs/craftbook-evaluation-framework.md](docs/craftbook-evaluation-framework.md).
-6. Run `npm run check`. Indexes are regenerated later by the build/package lifecycle.
+5. Give the doc a `contract`: the result it promises, with checks on that
+   result. Without one, Gezel can only run the book one step at a time. See
+   [docs/craftbook-contracts.md](docs/craftbook-contracts.md).
+6. Write `versions/1.0.0/test.json` — the eval sidecar (objective, prompt,
+   setup, mocks, success criteria, rubric). It must check what the work says,
+   not only that a file is there; the same guide covers it, and
+   [docs/craftbook-evaluation-framework.md](docs/craftbook-evaluation-framework.md)
+   covers step gates.
+7. Run `npm run check`. Indexes are regenerated later by the build/package lifecycle.
 
 ### Declaring step inputs
 

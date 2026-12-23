@@ -39,7 +39,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { contractBookProblems, lintContract } from './lib/contract-lint.mjs';
+import {
+  bookDeliverableChecks,
+  carriesBookCheck,
+  contractBookProblems,
+  droppedBookChecks,
+  lintContract,
+} from './lib/contract-lint.mjs';
 import { loadSchema, zodParse } from './lib/jsonshape.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -93,19 +99,24 @@ const RULES = `You write the contract for one Gezel craftbook. A contract states
 
 Rules:
 1. Judge the result, never the process. A check may read only a file the contract declares: a deliverable, a deliverable's textSource, an input, or a grounding source. Never check a file a step writes for its own use (a scope, plan, outline, source list, notes, review or verdict file). A run that skips that step must still be able to pass.
-2. Deliverables are what the person gets at the end, once each: not a copy of it kept somewhere else, and not a file the book makes along the way. Write each path exactly as the book's steps write it, with the same {{param}} and {{task.*}} tokens; use no token the book does not define. Set "artifact": true when the book writes the file into the artifacts drawer (its checks on that file say "artifact": true, or a step writes it with write_artifact), and leave it off for workspace files. A deliverable may be a folder of files, or "./" for changes across the project's code. A binary file (.pptx, .docx, .pdf, .xlsx) gets a textSource naming the Markdown it is built from, when the book writes one.
+2. Deliverables are what the person gets at the end, once each: not a copy of it kept somewhere else, and not a file the book makes along the way. Write each path exactly as the book's steps write it, with the same {{param}} and {{task.*}} tokens; use no token the book does not define. When part of a path is only known at run time (a date, a slug), declare the folder it lands in; never write a placeholder such as <slug> or *. Set "artifact": true when the book writes the file into the artifacts drawer (its checks on that file say "artifact": true, or a step writes it with write_artifact), and leave it off for workspace files. A deliverable may be a folder of files, or "./" for changes across the project's code. A binary file (.pptx, .docx, .pdf, .xlsx) gets a textSource naming the Markdown it is built from, when the book writes one.
 3. Declare as "inputs" the supplied files a check reads (a data file that values must come from, a brief the facts must come from).
-4. Criteria: "acceptance" means the deliverable exists and has the shape asked for; "quality" means it is good. Write as many as the bar needs, usually four to eight.
+4. Criteria: "acceptance" means the deliverable exists and has the shape asked for; "quality" means it is good. Write as many as the bar needs, usually six to ten. Each is one plain sentence, two at most, usually under 220 characters. The goal, the descriptions and the criteria are sent with every turn, so together they stay under 3,000 characters: say what changes the result once, and cut the rest.
 5. Enforce a criterion as a gate (the default) only with mechanical checks that any good deliverable passes, however it was made. A gate that fails good work is worse than no gate.
    - A size floor only rules out an empty or stub file: half the book's own floor for that file, or 200 bytes for a document when the book sets none.
    - Check that content is present, not what its section is called. Demand a named heading only when the book's own checks demand one, and then accept any heading level, a bold label, and synonyms.
-   - Patterns are case-insensitive, match word stems, and accept the variants a writer would use ("Total", "totals", "amount due").
+   - Patterns are case-insensitive, match word stems, and accept the variants a writer would use ("Total", "totals", "amount due"). Numbered steps may be a list ("1.") or headings ("## Step 1", "### 1."). A negative may be "not", "NOT", "never" or "don't". A field may sit in a table cell, a bold label or a sentence.
    - Never gate a citation style, a date format or other formatting the person did not ask for.
 6. What only a reader can judge (the argument holds, the fix is minimal, the tone fits the audience) gets "enforce": "advisory" and a "judge" rubric: one question a reviewer can answer yes or no. Never use "eval-only".
 7. A deliverable that states figures, dates or quotes taken from sources gets "grounding" with citationStyle "any" and a claimsGrounded criterion. That covers research, reports, decks and reviews, and readouts or audits of the person's data files, whose figures cite the data file they come from. When the deliverable reviews or summarizes a supplied file, list that file in claimsGrounded's "sources", so what it quotes from that file needs no citation, and set "maxUncited": 5, since a review or readout states a few facts of its own. Research that finds its own sources also gets citationsResolve, with the book's own minCitations, or 1 when the book sets none. Both checks read only citations to files (a backticked path, a Markdown link to a file, or "(source: path)"): a deliverable that cites works by author and year, or by web address, gets neither. Leave both off creative work, code, plans, and documents made from data rather than reporting on it (an invoice, a schedule).
 8. Use an evidence check only when the result cannot show itself, and only as the book's own checks use it: commandEvidence when the deliverable is code whose test suite must pass; researchEvidence when the book's own checks use it, with the same tools, and with "externalOptional": true unless it names a sourcePath, so a device without web access can still pass.
 9. The goal is one or two plain sentences, at most 400 characters: the outcome and its bar. The person reads criterion text: write plain American English.
-10. Use only the check kinds and fields listed below, spelled exactly.`;
+10. Use only the check kinds and fields listed below, spelled exactly.
+11. Most runs see this contract and the person's request, and never the book's steps. Whatever the steps know that changes the result belongs in the contract, in criterion text or a deliverable's description, specific enough to act on: the sections, fields and format asked for; the domain rules ("leading zeros are kept", "each due date follows that client's terms"); the mistakes the review step looks for. Leave out how the work is organized: who does it, in what order, and which notes are kept.
+12. Carry every limit the steps set, each as an advisory acceptance criterion: what must not be changed, sent, published, bought or deleted; what needs the person's approval first; what must be reported as missing rather than guessed.
+13. A run reads a criterion's text and never its checks. When a check needs a particular heading, field name, word or file layout, the text names it, in quotes.
+14. When a deliverable is made with a particular tool (a .docx converted from Markdown, a rendered image, an exported audio file), its description names the tool as the steps do: "converted from the Markdown with \`convert_document\`".
+15. The book's own checks on its deliverables are a bar its runs already meet. Carry each one as an enforced check, exactly or with a wider pattern under the same label. Leave out a check on a file the contract does not declare.`;
 
 /**
  * What an unreviewed draft may enforce: that a file exists, has substance,
@@ -134,6 +145,16 @@ const UNREVIEWED_GATE_KINDS = new Set([
 ]);
 
 const CITATION_KINDS = new Set(['claimsGrounded', 'citationsResolve']);
+
+/** Characters of contract every turn of a task carries. A draft past this is repeating itself. */
+const MAX_CONTRACT_TEXT = 3200;
+
+const contractTextLength = (contract) =>
+  [
+    contract.goal,
+    ...(contract.deliverables ?? []).map((d) => d.description),
+    ...(contract.criteria ?? []).map((c) => c.text),
+  ].join('').length;
 
 /**
  * The citation checks read a file as prose; in an HTML page they took the
@@ -269,13 +290,21 @@ export function buildPrompt(book, examples, vocabulary = checkVocabulary()) {
  * an unreviewed draft may enforce, and one left with none is shown but not
  * enforced, with its checks kept for the reviewer who promotes it.
  */
-export function holdUnreviewedChecks(contract) {
+export function holdUnreviewedChecks(contract, book = {}) {
   const out = structuredClone(contract);
+  const own = bookDeliverableChecks(contract, book);
   for (const criterion of out.criteria ?? []) {
-    if ((criterion.enforce ?? 'gate') !== 'gate') continue;
     const checks = criterion.checks ?? [];
+    // Gezel shows a citation-only criterion without enforcing it unless the
+    // book says 'gate'. Builds before 1.26339 enforced it, so say it outright.
+    if (!criterion.enforce && checks.length && checks.every((c) => CITATION_KINDS.has(c.kind))) {
+      criterion.enforce = 'advisory';
+    }
+    if ((criterion.enforce ?? 'gate') !== 'gate') continue;
     const kept = checks.filter(
-      (check) => UNREVIEWED_GATE_KINDS.has(check.kind) && !(CITATION_KINDS.has(check.kind) && !readsAsProse(check.file)),
+      (check) =>
+        own.some((bookCheck) => carriesBookCheck(check, bookCheck)) ||
+        (UNREVIEWED_GATE_KINDS.has(check.kind) && !(CITATION_KINDS.has(check.kind) && !readsAsProse(check.file))),
     );
     if (kept.length === checks.length) continue;
     if (kept.length) criterion.checks = kept;
@@ -299,13 +328,28 @@ function repairPrompt(prompt, draft, problems) {
 }
 
 /** Everything wrong with a drafted contract, as the drafting model should hear it. */
-export function draftProblems(contract, book, schema = loadSchema('craftbook-doc')) {
+export function draftProblems(contract, book, schema = loadSchema('craftbook-doc'), { maxText = MAX_CONTRACT_TEXT } = {}) {
   const parsed = zodParse(schema.properties.contract, contract);
   const problems = parsed.ok ? [] : parsed.errors.map((e) => `schema ${e}`);
   if (contract && typeof contract === 'object') {
-    problems.push(...lintContract(contract), ...contractBookProblems(contract, book));
+    problems.push(
+      ...lintContract(contract),
+      ...contractBookProblems(contract, book),
+      ...droppedBookChecks(contract, book),
+    );
     for (const c of contract.criteria ?? []) {
       if (c.enforce === 'eval-only') problems.push(`criterion "${c.id}" is eval-only; use gate or advisory`);
+    }
+    for (const d of contract.deliverables ?? []) {
+      if (/[<>*]/.test(d.path ?? '')) {
+        problems.push(`deliverable "${d.id}" has a placeholder in its path (${d.path}); declare the folder instead`);
+      }
+    }
+    const text = contractTextLength(contract);
+    if (text > maxText) {
+      problems.push(
+        `the goal, descriptions and criteria hold ${text} characters; cut them to ${maxText} by dropping repetition and merging criteria, keeping every rule that changes the result`,
+      );
     }
   }
   return [...new Set(problems)];
@@ -345,7 +389,7 @@ function reapplyPolicy(entry, opts) {
   if (!existsSync(file)) return { id: entry.id, status: 'skipped', reason: 'not drafted' };
   const record = JSON.parse(readFileSync(file, 'utf8'));
   const full = record.drafted?.full ?? record.contract;
-  const shipped = opts.enforce === 'all' ? full : holdUnreviewedChecks(full);
+  const shipped = opts.enforce === 'all' ? full : holdUnreviewedChecks(full, latestBook(entry.dir)?.book);
   const { full: _previous, ...drafted } = record.drafted ?? {};
   const held = JSON.stringify(shipped) !== JSON.stringify(full);
   const updated = { ...record, contract: shipped, drafted: { ...drafted, enforce: opts.enforce, ...(held ? { full } : {}) } };
@@ -371,7 +415,7 @@ async function draftBook(entry, opts) {
     const problems = draftProblems(out.contract, latest.book);
     attempts.push(problems);
     if (problems.length === 0 || turn === MAX_REPAIRS) {
-      const shipped = opts.enforce === 'all' ? out.contract : holdUnreviewedChecks(out.contract);
+      const shipped = opts.enforce === 'all' ? out.contract : holdUnreviewedChecks(out.contract, latest.book);
       const held = JSON.stringify(shipped) !== JSON.stringify(out.contract);
       const record = {
         id: entry.id,

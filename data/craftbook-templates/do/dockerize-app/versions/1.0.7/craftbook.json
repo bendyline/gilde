@@ -1,0 +1,461 @@
+{
+  "id": "dockerize-app",
+  "name": "Containerize a Service",
+  "description": "Containerize an application with a production-grade Dockerfile — small, secure, reproducible, and buildable — plus the supporting files to run it. Scopes the container contract FIRST — base image, build vs runtime stages, dependencies, exposed port, entrypoint, env config, and the size/security bar — then writes the Dockerfile + .dockerignore + compose, then a reviewer confirms it builds, runs, and meets the bar. Covers multi-stage builds, slim base images, layer caching, non-root user, .dockerignore, healthchecks, EXPOSE/ENTRYPOINT, and reproducible image builds.",
+  "entryStepId": "scope",
+  "triggers": [
+    "dockerize this app",
+    "write a dockerfile",
+    "containerize a service",
+    "create a docker image",
+    "docker compose setup"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "The service is containerized with a small, secure, reproducible multi-stage Dockerfile and a real .dockerignore. The image builds from a clean context, and the container starts as a non-root user and serves on its exposed port.",
+    "deliverables": [
+      {
+        "id": "dockerfile",
+        "path": "Dockerfile",
+        "kind": "code-module",
+        "description": "The multi-stage Dockerfile: a build stage that installs dependencies and builds, then a slim runtime stage that copies in only what the app needs to run. A service that needs orchestration also gets a minimal compose file beside it"
+      },
+      {
+        "id": "dockerignore",
+        "path": ".dockerignore",
+        "kind": "generic-file",
+        "description": "Keeps installed dependencies (such as node_modules), .git, build output and secrets out of the build context"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "multi-stage",
+        "kind": "acceptance",
+        "text": "The Dockerfile is multi-stage, with at least two \"FROM\" lines: one stage builds, and a later one runs the app",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "Dockerfile",
+            "bytes": 100
+          },
+          {
+            "kind": "sniff",
+            "file": "Dockerfile",
+            "sniff": "nonempty"
+          },
+          {
+            "kind": "contains",
+            "file": "Dockerfile",
+            "pattern": "(?:^|\\n)[ \\t]*FROM\\s[\\s\\S]*?\\n[ \\t]*FROM\\s",
+            "flags": "i",
+            "label": "two or more FROM stages"
+          }
+        ]
+      },
+      {
+        "id": "run-contract",
+        "kind": "acceptance",
+        "text": "The Dockerfile declares the service's port with \"EXPOSE\", its start command with \"ENTRYPOINT\" or \"CMD\", and a working \"HEALTHCHECK\"",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "Dockerfile",
+            "pattern": "(?:^|\\n)[ \\t]*EXPOSE\\s+\\S",
+            "flags": "i",
+            "label": "EXPOSE with the service's port"
+          },
+          {
+            "kind": "contains",
+            "file": "Dockerfile",
+            "pattern": "(?:^|\\n)[ \\t]*(?:ENTRYPOINT|CMD)\\b",
+            "flags": "i",
+            "label": "ENTRYPOINT or CMD"
+          },
+          {
+            "kind": "contains",
+            "file": "Dockerfile",
+            "pattern": "(?:^|\\n)[ \\t]*HEALTHCHECK\\s+(?!NONE\\b)\\S",
+            "flags": "i",
+            "label": "a HEALTHCHECK"
+          }
+        ]
+      },
+      {
+        "id": "ignore-file",
+        "kind": "acceptance",
+        "text": "A .dockerignore exists and excludes \".git\", by name or with a wildcard",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": ".dockerignore",
+            "bytes": 4
+          },
+          {
+            "kind": "contains",
+            "file": ".dockerignore",
+            "pattern": "(?:^|\\n)[ \\t]*(?:(?:\\*\\*|\\.)?/)?\\.(?:git\\b|\\*)|(?:^|\\n)[ \\t]*\\*\\*?[ \\t]*(?:\\r?\\n|$)",
+            "flags": "i",
+            "label": ".git excluded from the build context"
+          }
+        ]
+      },
+      {
+        "id": "non-root",
+        "kind": "quality",
+        "text": "The container runs as a non-root user, set with \"USER\" or by a base image tagged nonroot or unprivileged",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "Dockerfile",
+            "pattern": "(?:^|\\n)[ \\t]*USER[ \\t]+(?!(?:root|0)(?::\\S*)?[ \\t]*(?:\\r?\\n|$))\\S|(?:^|\\n)[ \\t]*FROM\\s[^\\n]*(?:nonroot|unprivileged)",
+            "flags": "i",
+            "label": "a non-root user"
+          }
+        ]
+      },
+      {
+        "id": "no-latest",
+        "kind": "quality",
+        "text": "No base image uses the \":latest\" tag",
+        "checks": [
+          {
+            "kind": "notContains",
+            "file": "Dockerfile",
+            "pattern": "(?:^|\\n)[ \\t]*FROM\\s[^\\n]*:latest\\b(?!@)",
+            "flags": "i",
+            "label": "a base image tagged :latest"
+          }
+        ]
+      },
+      {
+        "id": "builds-and-serves",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "`docker build` succeeds from a clean context, and the container starts and answers on the exposed port",
+        "judge": {
+          "rubric": "Did a real `docker build` from a clean context succeed, and did the running container answer on its exposed port or healthcheck?"
+        }
+      },
+      {
+        "id": "slim-and-pinned",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Every external base image is pinned to a version tag or digest that fits the app's runtime. The final stage uses a slim base, holds only what the app needs to run, and has a sensible size",
+        "judge": {
+          "rubric": "Are all external base images pinned to a fitting version, and is the final stage a slim base holding only runtime files, with a sensible size for this app?"
+        }
+      },
+      {
+        "id": "cache-order",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Dependency manifests are copied and dependencies installed before the source is copied, so a source edit does not reinstall them",
+        "judge": {
+          "rubric": "Does the Dockerfile copy the dependency manifests and install dependencies before it copies the application source?"
+        }
+      },
+      {
+        "id": "no-secrets",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "No secrets or junk are baked into any image layer: .dockerignore covers env files, keys, installed dependencies and build output, and no secret value is written in the Dockerfile",
+        "judge": {
+          "rubric": "Are the image layers free of secrets and junk, with .dockerignore covering the project's secret files, installed dependencies and build output?"
+        }
+      },
+      {
+        "id": "fits-app",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The port, start command and dependencies match the app's real code, and the env vars it needs at runtime are identified and set when the container runs",
+        "judge": {
+          "rubric": "Do the port, start command and dependencies match the app's actual code, with every env var it needs at runtime identified and supplied at run time?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Scope the container",
+      "description": "lock base image, stages, port, entrypoint, bar",
+      "prompt": "Scope the container before writing the Dockerfile. Step 1: Identify the runtime (language/version) and pick a slim, pinned base image. Step 2: Decide the build strategy: a multi-stage build (build deps in one stage, copy only artifacts to a slim runtime stage) and what gets copied forward. Step 3: List the dependencies to install, the port to EXPOSE, the ENTRYPOINT/CMD, and the env vars the app needs at runtime. Step 4: Set the bar: run as a non-root user, a .dockerignore that excludes junk, a healthcheck, and a rough image-size target. Step 5: Write a numbered acceptance-criteria checklist of 5-9 items (e.g. 'docker build succeeds from a clean context', 'the container starts and serves on the exposed port', 'runs as non-root', 'final image uses a multi-stage slim base'). `write_task_note` the scope + checklist and write the same to the produces path.\n\nThe deliverable `{{workPath}}/scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "planner",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/scope.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "build"
+    },
+    {
+      "id": "build",
+      "name": "Write the Dockerfile",
+      "description": "implement the multi-stage Dockerfile + support files",
+      "prompt": "Author the containerization files to the scope. Step 1: Write a multi-stage `Dockerfile` — a build stage that installs deps and builds, then a slim runtime stage that copies only the needed artifacts. Step 2: Order layers for cache efficiency (copy manifest + install deps BEFORE copying source), pin the base image, set a non-root USER, EXPOSE the port, and define ENTRYPOINT/CMD and a HEALTHCHECK. Step 3: Write a `.dockerignore` that excludes node_modules, .git, build output, and secrets. Step 4: If a service needs orchestration, add a minimal compose/run file. Step 5: Build the image and confirm it succeeds and the container starts. Write the Dockerfile to the produces path. On a loop-back, fix only the named gaps. `write_task_note` the file paths and which criteria now pass.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "Dockerfile",
+        "minBytes": 1,
+        "sniff": "nonempty"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "Dockerfile",
+            "bytes": 200
+          },
+          {
+            "kind": "sniff",
+            "file": "Dockerfile",
+            "sniff": "nonempty"
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 3
+      },
+      "next": "verify"
+    },
+    {
+      "id": "verify",
+      "name": "Verify the image",
+      "description": "confirm it builds, runs, and meets the bar",
+      "prompt": "Verify the container build. Step 1: Build the image from a clean context and confirm the build succeeds. Step 2: Run the container and confirm it starts and serves on the exposed port (hit the healthcheck/endpoint). Step 3: Confirm the bar: multi-stage slim base, non-root user, a real .dockerignore, pinned base image, and a sane final size. Step 4: Confirm no secrets or junk were baked into the image layers. Write a verification note with the build result, run check, and size to the produces path.\n\nThe deliverable `{{workPath}}/verify.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/verify.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "Dockerfile",
+            "bytes": 200
+          },
+          {
+            "kind": "sniff",
+            "file": "Dockerfile",
+            "sniff": "nonempty"
+          }
+        ],
+        "onReject": "verify",
+        "maxAttempts": 4
+      },
+      "next": "evaluate"
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Build and run the image. For EACH acceptance criterion: confirm `docker build` succeeds from a clean context, confirm the container starts and serves on the exposed port, confirm it runs as non-root with a multi-stage slim base and a .dockerignore, and confirm no secrets/junk were baked in. Write PASS/FAIL per criterion.\n\nThen record your verdict — this is the whole point of the loop:\n\n1. If any criterion fails, first write the specific gaps to the task notes with `write_task_note`: which file, which part, and what is missing. The \"Write the Dockerfile\" step reads them when it fixes the work.\n2. When you have graded every criterion, write `{{workPath}}/verdict.md` with `write_artifact`. One line per criterion and no preamble: the criterion, its one-line reason, then PASS or FAIL as the last word on the line. Writing verdict.md completes this step.\n\nThe runtime routes on the verdict: every line PASS moves the task to \"Finish\"; any FAIL sends it back to \"Write the Dockerfile\" to fix those gaps, and a review that keeps failing pauses the task for the user. Mark a criterion PASS only when it is met. The build phase's completion gate already blocked a grossly-incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "consumes": [
+        {
+          "file": "Dockerfile"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bPASS\\b(?!\\s*/)",
+            "label": "the verdict marks its criteria PASS",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bFAIL\\b(?!\\s*/)",
+            "label": "no criterion is marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 3
+      },
+      "next": "finish"
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "terminal": true
+    }
+  ],
+  "version": "1.0.7",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26357"
+}

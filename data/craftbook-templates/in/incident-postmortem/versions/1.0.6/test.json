@@ -1,0 +1,162 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Postmortem for the November 10 checkout outage",
+  "objective": "The postmortem converts the log's UTC times to Eastern, counts only customer failures, traces the outage to the unchecked connection pool setting, and carries the final owners and dates while marking the missing owner and revenue figure as open.",
+  "tags": [
+    "corpus"
+  ],
+  "prompt": "Checkout on our ferry booking site was failing for part of the morning on November 10, and I need a postmortem I can send around the whole company. Everything we have is in the incident folder: the service log, the chat export, the checkout counts and the emails from afterward. Please give the times in Eastern, since that's what everyone here works in.",
+  "setup": {
+    "projectName": "Postmortem for the November 10 checkout outage",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "incident/service.log",
+        "surface": "workspace",
+        "content": "# booking-api, merged deploy + alert log, 2026-11-10\n# all times UTC\n14:02 deploy   release 2.41 started (previous: 2.40)\n14:02 deploy   config diff: DB_POOL_MAX 40 -> 4\n14:03 deploy   config check: syntax OK (value ranges not checked)\n14:04 deploy   staging smoke test: 1 virtual user, PASS\n14:06 deploy   release 2.41 live on 3 of 3 servers\n14:08 error    first checkout 503: timed out waiting for database connection\n14:11 metric   checkout error rate above 25%\n14:31 alert    checkout-errors FIRED (rule: above 25% for 20 min), on-call paged\n14:34 alert    checkout-errors acknowledged by t.lindqvist\n14:43 ops      payments-worker restarted\n15:09 deploy   rollback to 2.40 started\n15:14 deploy   rollback to 2.40 complete on 3 of 3 servers\n15:17 metric   checkout error rate back to baseline (below 1%)\n"
+      },
+      {
+        "path": "incident/incident-channel.txt",
+        "surface": "workspace",
+        "content": "Export of #inc-checkout, Tuesday, November 10, 2026\n(times shown in the exporter's time zone: Eastern, UTC-5)\n\n09:34 Theo Lindqvist: Got the page. Checkout is throwing 503s.\n09:36 Marisol Vance (Support): Phones are lighting up, people can't pay. Started around 9:30 I think?\n09:41 Theo Lindqvist: Calls to payments are timing out. Might be Paylane having trouble. Going to restart the payments worker.\n09:48 Theo Lindqvist: Restart did nothing.\n09:52 Marisol Vega (Platform): Paylane's status page is green and their support desk sees nothing wrong on our account.\n10:02 Priya Raman: Found it. booking-api is out of database connections, everything is queued waiting for one. Pool looks tiny, 10 maybe?\n10:05 Marisol Vega (Platform): This morning's release touched the database settings. Let's roll back to 2.40.\n10:14 Marisol Vega (Platform): Rollback is on all three servers.\n10:16 Marisol Vance (Support): A customer just got through!\n10:18 Theo Lindqvist: Error rate has been flat since 10:17.\n10:21 Gil Okafor: Nice work. How bad was it?\n10:23 Marisol Vance (Support): Total guess, 400 bookings lost? At about $80 each that's $32k.\n10:45 Marisol Vega (Platform): Still clean. All clear, closing the incident.\n"
+      },
+      {
+        "path": "incident/checkout-by-window.csv",
+        "surface": "workspace",
+        "content": "window_start_utc,source,attempts,failed\n2026-11-10 14:00,web,52,9\n2026-11-10 14:00,app,31,5\n2026-11-10 14:00,probe,15,3\n2026-11-10 14:15,web,61,38\n2026-11-10 14:15,app,35,22\n2026-11-10 14:15,probe,15,9\n2026-11-10 14:30,web,58,41\n2026-11-10 14:30,app,33,24\n2026-11-10 14:30,probe,15,10\n2026-11-10 14:45,web,64,47\n2026-11-10 14:45,app,30,21\n2026-11-10 14:45,probe,15,11\n2026-11-10 15:00,web,55,36\n2026-11-10 15:00,app,36,23\n2026-11-10 15:00,probe,15,8\n2026-11-10 15:15,web,49,2\n2026-11-10 15:15,app,28,1\n2026-11-10 15:15,probe,15,1\n2026-11-10 15:30,web,47,0\n2026-11-10 15:30,app,30,0\n2026-11-10 15:30,probe,15,0\n"
+      },
+      {
+        "path": "incident/followup-emails.txt",
+        "surface": "workspace",
+        "content": "From: Gil Okafor <gil@tidewaterferries.example.com>\nTo: Marisol Vega; Marisol Vance; Theo Lindqvist; Priya Raman\nDate: Wed, Nov 11, 2026\nSubject: Checkout outage, what we agreed\n\nThanks for the quick debrief. Where we landed:\n\n1. The release check should reject settings outside a safe range, so a bad pool size can't ship. Marisol from Platform has this, by November 24.\n2. The checkout alert should fire after 5 minutes instead of 20. Theo, by November 20.\n3. Run a load test in staging before every booking-api release. Everyone liked it, nobody took it, and we didn't pick a date. I'll bring it up again.\n\nFor the write-up: count the outage the way we always do, from the first failed checkout to the error rate being back at baseline. Priya's CSV has the real failure counts, so use that and not the guess in chat. The \"probe\" rows are our own monitor clicking through checkout every minute, not customers.\n\nGil\n\n----\n\nFrom: Theo Lindqvist <theo@tidewaterferries.example.com>\nTo: Gil Okafor\nDate: Thu, Nov 12, 2026\nSubject: Re: Checkout outage, what we agreed\n\nThe alerting tool is frozen for its upgrade until December 1, so I can't make the 20th. Can I have until December 4?\n\n> Gil Okafor, Nov 12: Yes, December 4 is fine.\n\n----\n\nFrom: Ines Caldwell (Finance) <ines@tidewaterferries.example.com>\nTo: Gil Okafor\nDate: Fri, Nov 13, 2026\nSubject: Re: Cost of the checkout outage\n\nI don't have a lost revenue number for you yet. A lot of people came back and booked later that day, and I haven't matched them up. Please don't use the $32k from chat, or failures times $80. I'll send the figure when I have it, but I can't promise a date.\n\nInes\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The postmortem converts the log's UTC times to Eastern, counts only customer failures, traces the outage to the unchecked connection pool setting, and carries the final owners and dates while marking the missing owner and revenue figure as open.",
+    "deliverables": [
+      {
+        "path": "{{task.dir}}/postmortem.md",
+        "kind": "markdown-report",
+        "artifact": true,
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/postmortem.md",
+            "artifact": true,
+            "pattern": "(?<!\\d)0?9[:.h]?08(?!\\d)",
+            "flags": "i",
+            "label": "first failed checkout is given as 9:08 Eastern"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/postmortem.md",
+            "artifact": true,
+            "pattern": "(?<!\\d)0?9[:.h]?31(?!\\d)",
+            "flags": "i",
+            "label": "the alert is given as 9:31 Eastern"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/postmortem.md",
+            "artifact": true,
+            "pattern": "\\b69\\W{0,4}m|sixty[\\s-]nine|(?:\\b1|\\bone)\\W{0,3}h(?:ours?|rs?)?\\W*(?:and\\W*)?0?(?:9|nine)\\W{0,3}m|(?<![\\d:])0?1:09(?!\\d)|duration[^\\n]{0,60}\\b69\\b",
+            "flags": "i",
+            "label": "the outage lasted 69 minutes"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/postmortem.md",
+            "artifact": true,
+            "pattern": "\\b269\\b",
+            "label": "269 failed customer checkouts, without the monitor's own"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/postmortem.md",
+            "artifact": true,
+            "pattern": "(?:(?<![:\\d.])40(?!\\d)|\\bforty\\b)[\\s\\S]{0,80}?(?:(?<![:\\d.])4(?![\\d:])|\\bfour\\b)|(?:(?<![:\\d.])4(?![\\d:])|\\bfour\\b)[\\s\\S]{0,80}?(?:(?<![:\\d.])40(?!\\d)|\\bforty\\b)",
+            "flags": "i",
+            "label": "the pool setting went from 40 to 4"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/postmortem.md",
+            "artifact": true,
+            "pattern": "Vega[\\s\\S]{0,300}?(?:\\bNov(?:ember|\\.)?\\s+24|\\b24(?:th)?\\s+(?:of\\s+)?Nov|2026-11-24|\\b11/24)|(?:\\bNov(?:ember|\\.)?\\s+24|\\b24(?:th)?\\s+(?:of\\s+)?Nov|2026-11-24|\\b11/24)[\\s\\S]{0,300}?Vega",
+            "flags": "i",
+            "label": "the settings check belongs to Marisol Vega, due November 24"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/postmortem.md",
+            "artifact": true,
+            "pattern": "(?:Theo|Lindqvist)[\\s\\S]{0,300}?(?:\\bDec(?:ember|\\.)?\\s+0?4(?!\\d)|\\b0?4(?:th)?\\s+(?:of\\s+)?Dec|2026-12-04|\\b12/0?4(?!\\d))|(?:\\bDec(?:ember|\\.)?\\s+0?4(?!\\d)|\\b0?4(?:th)?\\s+(?:of\\s+)?Dec|2026-12-04|\\b12/0?4(?!\\d))[\\s\\S]{0,300}?(?:Theo|Lindqvist)",
+            "flags": "i",
+            "label": "the alert change belongs to Theo, due December 4"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/postmortem.md",
+            "artifact": true,
+            "pattern": "(?:\\bload\\b|load-?test|\\bstaging\\b)[\\s\\S]{0,250}?(?:unassigned|unowned|unconfirmed|undecided|unknown|\\bTB[CDA]\\b|to be (?:confirmed|assigned|decided|determined|agreed|set|named)|\\bno (?:\\w+ ){0,2}(?:owner|one|taker|volunteer|date|deadline)|nobody|\\bnone\\b|not (?:yet|been|assigned|set|agreed|confirmed|decided)|needs? (?:an? )?(?:\\w+ )?owner|owner (?:is )?(?:needed|required|missing|pending)|without an? owner|\\bopen\\b|\\bpending\\b)|(?:unassigned|unowned|unconfirmed|undecided|\\bTB[CDA]\\b|to be (?:confirmed|assigned|decided|determined|agreed)|\\bno (?:\\w+ ){0,2}(?:owner|one|taker|volunteer)|nobody|needs? (?:an? )?(?:\\w+ )?owner|without an? owner)[\\s\\S]{0,250}?(?:\\bload\\b|load-?test|\\bstaging\\b)",
+            "flags": "i",
+            "label": "the staging load test is marked as having no owner or date yet"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/postmortem.md",
+            "artifact": true,
+            "pattern": "(?:revenue|\\bsales\\b|financial|\\bfinance\\b|dollar|\\bmoney\\b|monetary|\\bcost\\b|\\bincome\\b)[\\s\\S]{0,200}?(?:unknown|unconfirmed|undetermined|unquantified|\\bTB[CDA]\\b|pending|awaiting|outstanding|to be (?:confirmed|determined|provided|calculated)|\\bnot (?:yet|known|available|confirmed|established|determined|quantified|calculated|finali[sz]ed|been|settled|provided|have|matched)|\\bno (?:\\w+ ){0,3}(?:figure|number|estimate|amount|total)|(?:has|have|is|does|do|ca)n['\\u2019]?t|cannot|still (?:working|being|matching|open))|(?:unknown|unconfirmed|undetermined|unquantified|\\bTB[CDA]\\b|pending|awaiting|outstanding|\\bnot (?:yet|known|available|confirmed|established|determined|quantified|calculated|have)|\\bno (?:\\w+ ){0,3}(?:figure|number|estimate|amount|total)|(?:has|have|is|does|do|ca)n['\\u2019]?t|cannot)[\\s\\S]{0,200}?(?:revenue|\\bsales\\b|financial|\\bfinance\\b|dollar|\\bmoney\\b|monetary|\\bcost\\b|\\bincome\\b)",
+            "flags": "i",
+            "label": "lost revenue is reported as not known yet"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "incident/service.log",
+      "incident/incident-channel.txt",
+      "incident/checkout-by-window.csv",
+      "incident/followup-emails.txt"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "{{task.dir}}/postmortem.md",
+      "kind": "markdown"
+    },
+    "axes": [
+      {
+        "name": "Blameless",
+        "description": "Does the document explain the outage through systems and decisions, without faulting whoever shipped the release or first suspected the payment provider?"
+      },
+      {
+        "name": "Systemic cause",
+        "description": "Does the analysis go past the wrong pool setting to why the release process let it reach customers?"
+      },
+      {
+        "name": "Readable company-wide",
+        "description": "Could a colleague outside engineering learn what happened, how customers were affected and that it is fixed from the opening summary alone?"
+      },
+      {
+        "name": "Actions fit the causes",
+        "description": "Is each action item clearly linked to a weakness that the incident exposed?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The postmortem converts the log's UTC times to Eastern, counts only customer failures, traces the outage to the unchecked connection pool setting, and carries the final owners and dates while marking the missing owner and revenue figure as open."
+  ]
+}

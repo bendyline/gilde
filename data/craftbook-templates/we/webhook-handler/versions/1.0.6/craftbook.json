@@ -1,0 +1,448 @@
+{
+  "id": "webhook-handler",
+  "name": "Inbound Webhook Handler",
+  "description": "Build a handler that receives inbound webhook events, verifies their authenticity, parses the payload, and dispatches by event type — idempotently and resiliently. Locks the webhook contract FIRST — the event types, payload shapes, signature-verification scheme, idempotency key, and required 2xx-fast-ack behavior — then implements verification + routing + handlers, then tests valid/invalid signatures, each event type, replays, and malformed payloads. Covers HMAC signature verification, payload parsing, event-type dispatch, idempotency/dedupe, fast 2xx acknowledgement, and retry-safe processing.",
+  "entryStepId": "contract-scope",
+  "triggers": [
+    "build a webhook handler",
+    "receive webhooks",
+    "process inbound webhooks",
+    "verify webhook signatures",
+    "webhook endpoint"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "A runnable webhook handler that verifies each event's signature before trusting it, dispatches by event type, processes each event once even when it is replayed, and acknowledges fast. Its tests pass and cover good and bad signatures, replays, unknown types and malformed bodies.",
+    "deliverables": [
+      {
+        "id": "handler",
+        "path": "src/webhook.js",
+        "kind": "code-module",
+        "description": "The handler in a single runnable source file: raw-body HMAC signature check, payload parsing, duplicate check, one handler per event type, and a fast 2xx acknowledgement. Uses an in-memory dedupe store unless the request names another"
+      },
+      {
+        "id": "tests",
+        "path": "src/webhook.test.js",
+        "kind": "code-with-tests",
+        "description": "Tests that POST events to the handler, with payloads signed by the same HMAC scheme the handler verifies"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "handler-runs",
+        "kind": "acceptance",
+        "text": "src/webhook.js is a real source file that parses, and its node: imports resolve",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "src/webhook.js",
+            "bytes": 100
+          },
+          {
+            "kind": "sniff",
+            "file": "src/webhook.js",
+            "sniff": "nonempty"
+          },
+          {
+            "kind": "esmImports",
+            "file": "src/webhook.js"
+          },
+          {
+            "kind": "sourceParses",
+            "file": "src/webhook.js"
+          }
+        ]
+      },
+      {
+        "id": "tests-written",
+        "kind": "acceptance",
+        "text": "src/webhook.test.js is a real test file that parses",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "src/webhook.test.js",
+            "bytes": 200
+          },
+          {
+            "kind": "sourceParses",
+            "file": "src/webhook.test.js"
+          }
+        ]
+      },
+      {
+        "id": "rejects-unsigned",
+        "kind": "acceptance",
+        "text": "The handler checks an HMAC signature and answers 401 when it is missing or wrong",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "src/webhook.js",
+            "pattern": "hmac|signature",
+            "flags": "i",
+            "label": "a signature check"
+          },
+          {
+            "kind": "contains",
+            "file": "src/webhook.js",
+            "pattern": "\\b401\\b|unauthorized",
+            "flags": "i",
+            "label": "a 401 response"
+          }
+        ],
+        "enforce": "advisory"
+      },
+      {
+        "id": "verify-first",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The signature is verified over the exact signed string, using the raw body, before the payload is parsed or trusted. A rejected event is never processed.",
+        "judge": {
+          "rubric": "Does the handler verify the signature against the raw request body before parsing, and stop without processing the event when it does not match?"
+        }
+      },
+      {
+        "id": "idempotent",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "A replayed event, recognized by its idempotency key (such as the event id), is acknowledged with a 2xx but processed only once",
+        "judge": {
+          "rubric": "When the same signed event arrives twice, are both requests acknowledged with a 2xx while its handler runs only once?"
+        }
+      },
+      {
+        "id": "dispatch-safe",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Each event type in scope reaches its own handler. A malformed body returns 400 and an unknown type returns 400 or 204, without crashing.",
+        "judge": {
+          "rubric": "Does every event type in scope reach its own handler, and do malformed bodies and unknown types return the stated status without throwing?"
+        }
+      },
+      {
+        "id": "fast-ack",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Accepted events get a fast 2xx; slow work runs after the acknowledgement or is queued",
+        "judge": {
+          "rubric": "Does the handler send its 2xx for an accepted event without waiting for slow work to finish?"
+        }
+      },
+      {
+        "id": "test-coverage",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Tests assert that a signed event is dispatched, a bad or missing signature gets 401 and is not processed, a repeated id is processed once with both acknowledged, and unknown types and malformed bodies fail safely",
+        "judge": {
+          "rubric": "Do the tests assert all of these cases, checking whether the event was processed as well as the status returned?"
+        }
+      },
+      {
+        "id": "tests-pass",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The tests were run against the finished handler and all pass; any failure is reported",
+        "judge": {
+          "rubric": "Was the test file run against the final handler, with every test passing?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "contract-scope",
+      "name": "Webhook contract scope",
+      "description": "lock event types, payloads, signature + idempotency rules",
+      "prompt": "Define the webhook contract before any handler code. Step 1: List the event types you will receive and the payload shape of each. Step 2: Specify the authenticity check: the signature header name, the HMAC algorithm and secret source, and exactly what string is signed (raw body, timestamp, etc.). Step 3: Decide idempotency: which field is the dedupe/idempotency key and how replays are detected and ignored. Step 4: Define the response contract: ack with a fast 2xx on accepted events, the status for an invalid signature (401) and a malformed/unknown event (400), and that slow work happens AFTER the ack. Step 5: Write a numbered acceptance-criteria checklist of 5-9 items (e.g. 'a request with a bad signature is rejected 401 and not processed', 'a duplicate event id is acknowledged but processed once', 'an unknown event type returns 400/204 without crashing'). `write_task_note` the contract + checklist and write the same to the produces path.\n\nThe deliverable `{{workPath}}/contract-scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "planner",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/contract-scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/contract-scope.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/contract-scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "contract-scope",
+        "maxAttempts": 3
+      },
+      "next": "build"
+    },
+    {
+      "id": "build",
+      "name": "Build the handler",
+      "description": "implement verification, dispatch, idempotency",
+      "prompt": "Implement the webhook handler in a single runnable source file. Step 1: Capture the raw body and verify the signature exactly as scoped BEFORE parsing or trusting anything; reject with 401 on mismatch and do not process. Step 2: Parse the payload, then check the idempotency key against a seen-set/store and skip re-processing duplicates while still acking. Step 3: Dispatch by event type to a per-type handler; unknown types return the scoped status without crashing. Step 4: Acknowledge with a fast 2xx, performing any heavy work after acking (or enqueueing it). Use an in-memory dedupe store if none specified. On a loop-back, fix only the named gaps. `write_task_note` the file path and which criteria now pass.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "src/webhook.js",
+        "minBytes": 1,
+        "sniff": "nonempty"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "src/webhook.js",
+            "bytes": 200
+          },
+          {
+            "kind": "sniff",
+            "file": "src/webhook.js",
+            "sniff": "nonempty"
+          },
+          {
+            "kind": "esmImports",
+            "file": "src/webhook.js"
+          },
+          {
+            "kind": "sourceParses",
+            "file": "src/webhook.js"
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 3
+      },
+      "next": "test"
+    },
+    {
+      "id": "test",
+      "name": "Write handler tests",
+      "description": "test signatures, event types, replays, malformed bodies",
+      "prompt": "Write tests that POST events to the handler. Step 1: Assert a correctly-signed event returns 2xx and dispatches to its handler. Step 2: Assert a bad/missing signature returns 401 and the event is NOT processed. Step 3: Assert sending the same event id twice processes it once but acks both. Step 4: Assert an unknown event type and a malformed body return the scoped status without throwing. Build signed payloads with the same HMAC scheme. `write_task_note` the test file path and pass/fail count.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "src/webhook.test.js",
+        "minBytes": 1,
+        "sniff": "nonempty"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "src/webhook.js",
+            "bytes": 200
+          },
+          {
+            "kind": "sniff",
+            "file": "src/webhook.js",
+            "sniff": "nonempty"
+          },
+          {
+            "kind": "esmImports",
+            "file": "src/webhook.js"
+          },
+          {
+            "kind": "sourceParses",
+            "file": "src/webhook.js"
+          }
+        ],
+        "onReject": "test",
+        "maxAttempts": 4
+      },
+      "next": "evaluate"
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Run the tests and POST sample events. For EACH acceptance criterion: confirm valid signatures are accepted and dispatched, confirm bad signatures are rejected 401 and not processed, confirm duplicate event ids are processed exactly once, confirm unknown/malformed events fail safely, and confirm the handler acks fast. Write PASS/FAIL per criterion.\n\nThen record your verdict — this is the whole point of the loop:\n\n1. If any criterion fails, first write the specific gaps to the task notes with `write_task_note`: which file, which part, and what is missing. The \"Build the handler\" step reads them when it fixes the work.\n2. When you have graded every criterion, write `{{workPath}}/verdict.md` with `write_artifact`. One line per criterion and no preamble: the criterion, its one-line reason, then PASS or FAIL as the last word on the line. Writing verdict.md completes this step.\n\nThe runtime routes on the verdict: every line PASS moves the task to \"Finish\"; any FAIL sends it back to \"Build the handler\" to fix those gaps, and a review that keeps failing pauses the task for the user. Mark a criterion PASS only when it is met. The build phase's completion gate already blocked a grossly-incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "consumes": [
+        {
+          "file": "src/webhook.js"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bPASS\\b(?!\\s*/)",
+            "label": "the verdict marks its criteria PASS",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bFAIL\\b(?!\\s*/)",
+            "label": "no criterion is marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 3
+      },
+      "next": "finish"
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "terminal": true
+    }
+  ],
+  "version": "1.0.6",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

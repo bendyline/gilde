@@ -91,8 +91,10 @@ The `versions/<semver>/` directory holds the released payload:
 - `toolsets` should reference real toolset ids where they are local
   (unknown references are a warning, not an error).
 
-Ship a `test.json` with every craftbook. A craftbook without an eval
-cannot be regression-checked.
+Every live craftbook carries a `contract` (the result it promises) and a
+`test.json` that reads what the work says. `npm run check` refuses a book
+without them. Read [docs/craftbook-contracts.md](docs/craftbook-contracts.md)
+before writing either.
 
 ## Generated-family authoring
 

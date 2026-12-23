@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url';
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { communityPolicyViolation, loadCommunityToolset } from './lib/community-policy.mjs';
+import { outcomeProblems } from './lib/contract-lint.mjs';
 import { PERMISSIVE_LICENSES } from './lib/licenses.mjs';
 import { discoverVersionFolders, loadIdentity } from './lib/manifest-merge.mjs';
 import { loadSchema, zodParse } from './lib/jsonshape.mjs';
@@ -1089,6 +1090,9 @@ function main() {
       const path = join(item.itemDir, 'versions', latest.version, 'craftbook.json');
       const parsed = readJson(path);
       if (!parsed.ok) continue;
+      for (const problem of outcomeProblems(parsed.value, readJson(join(item.itemDir, 'versions', latest.version, 'test.json')).value)) {
+        c.error(path, '/contract', 'craftbook-result', problem);
+      }
       const defaults = paramDefaultsOf(parsed.value);
       if (hasTaskRefToken(parsed.value.spawn?.overFile)) {
         c.error(

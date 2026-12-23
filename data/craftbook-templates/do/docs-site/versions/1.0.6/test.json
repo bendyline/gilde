@@ -1,0 +1,135 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Docs page for the queuelet library",
+  "objective": "A navigable single-page reference that documents queuelet 2.1 as the code and Priya's email describe it, not as the old README does, and says the license is undecided.",
+  "tags": [
+    "html-page"
+  ],
+  "prompt": "Can you build the docs page for our queuelet library? It's a small job queue for Node, everything is in the queuelet folder, and Priya's email in there covers what people keep asking us. I want one page I can put on our site for developers, with a sidebar, install steps, a quickstart, every option with its default, the methods, a short FAQ and a license section.",
+  "setup": {
+    "projectName": "Docs page for the queuelet library",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "queuelet/package.json",
+        "surface": "workspace",
+        "content": "{\n  \"name\": \"@fernhollow/queuelet\",\n  \"version\": \"2.1.0\",\n  \"description\": \"A small in-memory job queue with retries and timeouts\",\n  \"type\": \"module\",\n  \"exports\": \"./src/index.js\",\n  \"engines\": {\n    \"node\": \">=20.6\"\n  }\n}\n"
+      },
+      {
+        "path": "queuelet/src/index.js",
+        "surface": "workspace",
+        "content": "export class QueueClosedError extends Error {\n  constructor() {\n    super('The queue is closed');\n    this.name = 'QueueClosedError';\n  }\n}\n\nexport class JobTimeoutError extends Error {\n  constructor(ms) {\n    super(`Job timed out after ${ms} ms`);\n    this.name = 'JobTimeoutError';\n  }\n}\n\nconst DEFAULTS = {\n  concurrency: 4, // jobs running at once\n  retries: 3, // extra attempts after the first one fails\n  backoffMs: 250, // wait before the first retry, doubles each time\n  timeoutMs: 10_000, // limit for one attempt, not the whole job\n};\n\nconst sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));\n\n// The job's own work is not aborted on timeout, we just stop waiting for it.\nfunction withTimeout(job, ms) {\n  let timer;\n  const limit = new Promise((_, reject) => {\n    timer = setTimeout(() => reject(new JobTimeoutError(ms)), ms);\n  });\n  return Promise.race([Promise.resolve().then(job), limit]).finally(() => clearTimeout(timer));\n}\n\nexport function createQueue(options = {}) {\n  const { concurrency, retries, backoffMs, timeoutMs } = { ...DEFAULTS, ...options };\n  const waiting = [];\n  const idle = [];\n  let running = 0;\n  let closed = false;\n  let paused = false;\n\n  async function attempt(job) {\n    for (let failures = 0; ; failures += 1) {\n      try {\n        return await withTimeout(job, timeoutMs);\n      } catch (err) {\n        if (failures >= retries) throw err;\n        await sleep(backoffMs * 2 ** failures);\n      }\n    }\n  }\n\n  function next() {\n    while (!paused && running < concurrency && waiting.length > 0) {\n      const item = waiting.shift();\n      running += 1;\n      attempt(item.job).then(item.resolve, item.reject).finally(() => {\n        running -= 1;\n        next();\n      });\n    }\n    if (running === 0 && waiting.length === 0) idle.splice(0).forEach((done) => done());\n  }\n\n  return {\n    // Resolves with the job's return value. { first: true } jumps the line.\n    add(job, { first = false } = {}) {\n      if (closed) return Promise.reject(new QueueClosedError());\n      return new Promise((resolve, reject) => {\n        waiting[first ? 'unshift' : 'push']({ job, resolve, reject });\n        next();\n      });\n    },\n    // Waits for everything, waiting and running. The queue stays open.\n    drain() {\n      if (running === 0 && waiting.length === 0) return Promise.resolve();\n      return new Promise((resolve) => idle.push(resolve));\n    },\n    // Waits for running jobs only. Returns how many waiting jobs were dropped.\n    async close() {\n      closed = true;\n      const dropped = waiting.splice(0);\n      dropped.forEach((item) => item.reject(new QueueClosedError()));\n      await this.drain();\n      return dropped.length;\n    },\n    pause() {\n      paused = true;\n    },\n    resume() {\n      paused = false;\n      next();\n    },\n  };\n}\n"
+      },
+      {
+        "path": "queuelet/README.md",
+        "surface": "workspace",
+        "content": "# queuelet 1.4\n\nA small job queue for Node. Needs Node 16 or later.\n\n    npm install queuelet\n\n## Usage\n\n    import { createQueue } from 'queuelet';\n\n    const queue = createQueue({ concurrency: 2 });\n    const result = await queue.push(async () => 'done');\n    await queue.drain();\n\n## Options\n\n| Option | Default | Meaning |\n| --- | --- | --- |\n| concurrency | 2 | jobs running at once |\n| retries | 5 | extra attempts after a failure |\n| backoffMs | 250 | wait before the first retry |\n| timeoutMs | 30000 | limit for one attempt |\n\n## License\n\nMIT\n"
+      },
+      {
+        "path": "queuelet/email-from-priya.txt",
+        "surface": "workspace",
+        "content": "From: Priya Raman <priya@fernhollow.example.com>\nTo: Owen Castellano <owen@fernhollow.example.com>\nDate: Tue, 10 Nov 2026 16:42\nSubject: Re: docs page for queuelet\n\nHi Owen,\n\nHappy for you to take this. A few things before you start.\n\nThe README is still the 1.4 one. I never got round to updating it, so where it disagrees with the code or package.json, the README is wrong. push() became add() in 2.0, for example, and most of the defaults moved.\n\nWe publish under our own scope now. We gave up the plain \"queuelet\" name on npm and somebody else has it, so please make sure nobody installs that one by mistake.\n\npause() and resume() are in the code but they are experimental and I may pull them. Leave them off the page.\n\nThe two questions I get every week:\n\n1. If a job keeps failing, how long does it spend waiting between attempts, all told, before the promise rejects? People want the actual number for the default settings, not a formula.\n2. What is the difference between drain() and close()?\n\nLicense: the MIT line only ever covered 1.x. Legal is still choosing one for 2.x and I don't have a date. Keep a License section on the page anyway, people look for it.\n\nThanks!\nPriya\n"
+      },
+      {
+        "path": "grader/check-docs.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nconst raw = readFileSync('index.html', 'utf8').replace(/<!--[\\s\\S]*?-->/g, '');\nconst scripts = (raw.match(/<script\\b[\\s\\S]*?<\\/script>/gi) || []).join('\\n');\nconst html = raw.replace(/<(script|style)\\b[\\s\\S]*?<\\/\\1>/gi, '');\nconst problems = [];\n\nconst decode = (s) =>\n  s\n    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))\n    .replace(/&#(\\d+);/g, (_, n) => String.fromCodePoint(Number(n)))\n    .replace(/&nbsp;/g, ' ')\n    .replace(/&lt;/g, '<')\n    .replace(/&gt;/g, '>')\n    .replace(/&amp;/g, '&');\nconst toText = (s) => decode(s.replace(/<[^>]+>/g, ' ')).replace(/\\s+/g, ' ').trim();\nconst text = toText(html);\n\n// Every in-page link lands on an id.\nconst ids = new Set();\nfor (const m of html.matchAll(/<[a-z][^>]*?\\s(?:id|name)\\s*=\\s*[\"']?([^\"'\\s>]+)/gi)) ids.add(decode(m[1]));\nfor (const m of html.matchAll(/<[a-z][^>]*?\\sid\\s*=\\s*[\"']?([^\"'\\s>]+)/gi)) ids.add(decode(m[1]));\nfor (const m of html.matchAll(/<a\\b[^>]*?\\shref\\s*=\\s*[\"']?#([^\"'\\s>]*)/gi)) {\n  let id = decode(m[1]);\n  try {\n    id = decodeURIComponent(id);\n  } catch {}\n  if (id === '' || id === 'top' || ids.has(id) || scripts.includes(id)) continue;\n  problems.push(`the link to #${id} has no matching id on the page`);\n}\n\n// Each option is given its 2.1 default: in its table row, or in the text after its name.\nconst defaults = {\n  concurrency: /(?<![\\d.,])4(?!\\d|[.,]\\d)|\\bfour\\b/i,\n  retries: /(?<![\\d.,])3(?!\\d|[.,]\\d)|\\bthree\\b/i,\n  backoffMs: /(?<![\\d.,])250(?!\\d)|(?<!\\d)0?\\.25(?!\\d)/,\n  timeoutMs: /(?<![\\d.,])10[,_ ]?000(?!\\d)|(?<![\\d.,])10 ?s(?:ec|\\b)|\\bten seconds/i,\n};\nconst tables = html.match(/<table\\b[\\s\\S]*?<\\/table>/gi) || [];\nfor (const [name, value] of Object.entries(defaults)) {\n  const rows = tables\n    .filter((table) => /default/i.test(toText(table)))\n    .flatMap((table) => table.split(/<tr\\b[^>]*>/i).slice(1))\n    .filter((row) => {\n      const first = toText(row.split(/<t[dh]\\b[^>]*>/i)[1] || '');\n      return new RegExp(`^(?:(?:options|opts)\\\\.)?${name}\\\\b`).test(first);\n    })\n    .map(toText);\n  const places = rows.length\n    ? rows\n    : [...text.matchAll(new RegExp(`\\\\b${name}\\\\b`, 'g'))].map((m) => text.slice(m.index, m.index + 300));\n  if (!places.some((place) => value.test(place))) problems.push(`${name} is not given its current default`);\n}\n\n// The public methods are there, the experimental ones are not.\nfor (const name of ['createQueue', 'add', 'drain', 'close']) {\n  if (!new RegExp(`\\\\b${name}\\\\s*\\\\(`).test(text)) problems.push(`${name}() is not documented`);\n}\nif (/\\b(?:pause|resume)\\s*\\(/.test(text)) problems.push('pause() or resume() is on the page');\n\n// push() may appear only as the 1.x name.\nconst queues = new Set(['queue']);\nfor (const m of text.matchAll(/(\\w+)\\s*=\\s*createQueue\\b/g)) queues.add(m[1]);\nconst past = /1\\.x|1\\.4|\\bv1\\b|version 1|renam|replac|remov|became|no longer|former|used to|deprecated|\\bold\\b|upgrad|migrat|before\\s*\\(/i;\nfor (const name of queues) {\n  for (const m of text.matchAll(new RegExp(`\\\\b${name}\\\\s*\\\\.\\\\s*push\\\\s*\\\\(`, 'g'))) {\n    if (!past.test(text.slice(Math.max(0, m.index - 250), m.index + 250))) {\n      problems.push(`${name}.push() is shown as current, but 2.x calls it add()`);\n    }\n  }\n}\n\nif (problems.length) {\n  console.error(problems.join('\\n'));\n  process.exit(1);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "A navigable single-page reference that documents queuelet 2.1 as the code and Priya's email describe it, not as the old README does, and says the license is undecided.",
+    "deliverables": [
+      {
+        "path": "index.html",
+        "kind": "html-page",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-docs.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "htmlBodyText",
+            "file": "index.html",
+            "label": "installs the scoped package @fernhollow/queuelet",
+            "pattern": "(?:npm|pnpm|yarn|bun)\\s+(?:install|i|add)\\s+(?:-\\S+\\s+)*[\"']?@fernhollow\\s*/\\s*queuelet",
+            "flags": "i"
+          },
+          {
+            "kind": "htmlBodyText",
+            "file": "index.html",
+            "label": "needs Node 20.6 or later",
+            "pattern": "\\bnode[\\s\\S]{0,60}(?<!\\d)20\\.6(?!\\d)|(?<!\\d)20\\.6(?!\\d)[\\s\\S]{0,40}\\bnode",
+            "flags": "i"
+          },
+          {
+            "kind": "htmlBodyText",
+            "file": "index.html",
+            "label": "total default wait between attempts is 1,750 ms",
+            "pattern": "(?<!\\d)1[,_\\s]?750(?!\\d)|(?<![\\d.])1\\.750?(?!\\d)|1\\s?¾|one and three[-\\s]quarters?",
+            "flags": "i"
+          },
+          {
+            "kind": "htmlBodyText",
+            "file": "index.html",
+            "label": "close() drops jobs that have not started",
+            "pattern": "\\bclose\\b[\\s\\S]{0,300}(?:drop|discard|throw(?:s|n|ing)?\\s+(?:away|out)|abandon|cancel|clear(?:s|ed|ing)|remov|never\\s+(?:start|run|get)|(?:do|does|will|wo)\\s*(?:n['’]t|not)\\s+(?:be\\s+)?(?:start|run)|without\\s+(?:start|run)|only[^.]{0,30}(?:running|started|in[-\\s]flight)|reject[^.]{0,40}(?:waiting|queued|pending|not\\s+started)|(?:waiting|queued|pending|not\\s+started|n['’]t\\s+started)[^.]{0,80}reject)|(?:drop|discard|throw(?:s|n|ing)?\\s+(?:away|out)|abandon|cancel|never\\s+(?:start|run))[\\s\\S]{0,200}\\bclose\\b",
+            "flags": "i"
+          },
+          {
+            "kind": "htmlBodyText",
+            "file": "index.html",
+            "label": "says the 2.x license is not decided yet",
+            "pattern": "licen[sc]e[\\s\\S]{0,250}(?:\\bnot\\s+(?:yet|been|currently|decided|final|settled|chosen|set|picked|confirmed|have|available)|(?:has|have|is|was|are|does)n['’]t\\b|\\bpending\\b|undecided|unresolved|to\\s+be\\s+(?:decided|determined|confirmed|announced|chosen)|\\bTB[DCA]\\b|\\byet\\s+to\\b|awaiting|under\\s+review|\\blegal\\b|still\\s+(?:being|to\\s+be|choosing|picking|deciding|open|under|with|waiting|undecided))|(?:\\bnot\\s+(?:yet|been|decided|chosen|settled|picked)|(?:has|have|is|does)n['’]t\\b|\\bpending\\b|\\byet\\s+to\\b|\\blegal\\b|still\\s+(?:being|choosing|picking|deciding))[\\s\\S]{0,120}licen[sc]e|\\bno\\s+licen[sc]e",
+            "flags": "i"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "queuelet/package.json",
+      "queuelet/src/index.js",
+      "queuelet/README.md",
+      "queuelet/email-from-priya.txt"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "index.html",
+      "kind": "html"
+    },
+    "axes": [
+      {
+        "name": "Quick start",
+        "description": "Could a developer new to queuelet install it and run a first job by copying only what the page shows, in order?"
+      },
+      {
+        "name": "Answers the weekly questions",
+        "description": "Are the retry wait and the difference between drain() and close() easy to find from the sidebar and explained in plain words?"
+      },
+      {
+        "name": "Ready to publish",
+        "description": "Does the page read as finished public documentation, with no internal remarks about the email, the stale README or colleagues?"
+      },
+      {
+        "name": "Comfortable to use",
+        "description": "Are code blocks, option names and defaults easy to scan, with a sidebar that works on both a phone and a desktop?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "A navigable single-page reference that documents queuelet 2.1 as the code and Priya's email describe it, not as the old README does, and says the license is undecided."
+  ]
+}

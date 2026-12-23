@@ -1,0 +1,146 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Script to add weekly volunteer hours to the master sheet",
+  "objective": "The script adds each completed new shift to the master once, with the right site code and the current lunch deduction, reports rows it cannot work out instead of guessing, and changes nothing on a dry run or bad input.",
+  "tags": [
+    "external"
+  ],
+  "prompt": "Every Monday I download our volunteer shift export and copy the new hours into the master sheet by hand, and I keep entering people twice. Can you write me a script I can run as `node src/script.js --export data/shifts-2026-03-09.csv --master data/hours-master.csv`, with a `--dry-run` option so I can look before it changes anything? How I do it by hand is in notes/how-i-log-hours.md, and there's an email from Colette in the notes folder too. Please leave the real master sheet alone, I'll do the actual run myself.",
+  "setup": {
+    "projectName": "Script to add weekly volunteer hours to the master sheet",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "notes/how-i-log-hours.md",
+        "surface": "workspace",
+        "content": "# How I log volunteer hours (Priya, last tidied in January)\n\nThe shift system gives me a CSV every Monday. The new shifts go at the bottom of `hours-master.csv`, one row per shift, same columns as the rows already there.\n\n- **Which shifts count:** only the ones marked Completed. No-shows and cancellations are skipped.\n- **Already in the master:** match on the shift ID. If it's there, skip it and leave the master row exactly as it is, even if the hours look different. I sometimes correct them by hand after talking to the volunteer.\n- **Listed twice:** the download sometimes has the same shift in it twice. It goes in once and the repeat is a skip.\n- **Date:** the download has 03/05/2026 (month first), the master has 2026-03-05.\n- **Name:** exactly as in the download, \"Last, First\".\n- **Hours:** end time minus start time, as a decimal with two places (3 hours 45 minutes is 3.75). Take off 30 minutes for lunch if the shift is longer than 6 hours.\n- **Site codes:**\n\n| Site | Code |\n| --- | --- |\n| Mill Street | MIL |\n| Mill Street Annex | MLA |\n| Depot | DEP |\n\n## When something is off\n\nIf a start or end time is blank, or the site isn't in my list, don't make something up. Report that shift as failed, leave it out of the master, and carry on with the rest. I chase the site lead, fix the download and run the same file again, and then only the fixed shift should go in.\n\nIn January the download came through with a whole column missing and I pasted in garbage. If a column is missing, stop, tell me which one, and don't touch the master. Same if I mistype an option: stop, don't just carry on for real.\n\n## What I want to see on screen\n\nA line for each shift with its ID and what happened to it (or what would happen, on a dry run). Then a last line I can paste into my log, like this:\n\n    done: 12, skipped: 3, failed: 0\n\nEvery row in the download is one of those three. If anything failed, the script should end with an error code so our scheduler flags it.\n"
+      },
+      {
+        "path": "notes/email-from-colette.txt",
+        "surface": "workspace",
+        "content": "From: Colette Marsh <colette@larkspurpantry.example.com>\nTo: Priya Raman <priya@larkspurpantry.example.com>\nDate: Thu, 5 Mar 2026 16:12\nSubject: Lunch breaks + Saturday keys\n\nHi Priya,\n\nTwo things from last night's board meeting.\n\nLunch breaks: we agreed that anyone on site for five hours or more gets the unpaid half hour, so please take 30 minutes off any shift of 5 hours or longer. A shift of exactly five hours counts. That replaces the six-hour rule you have been using, and it applies to everything you have not entered yet. No need to go back and change what is already in the master.\n\nSaturday keys: Jun has the spare set for Mill Street until the end of the month. The Annex keys are still with Mara.\n\nThanks for keeping on top of this,\nColette\n"
+      },
+      {
+        "path": "data/shifts-2026-03-09.csv",
+        "surface": "workspace",
+        "content": "shift_id,date,volunteer,site,start,end,status\nS-2207,03/04/2026,\"Abara, Tomi\",Depot,9:00 AM,12:00 PM,Completed\nS-2209,03/05/2026,\"Okafor, Ben\",Mill Street,9:00 AM,2:00 PM,Completed\nS-2210,03/05/2026,\"Lindqvist, Mara\",Mill Street Annex,12:30 PM,4:15 PM,Completed\nS-2211,03/05/2026,\"Reyes, Carla\",Depot,10:00 AM,1:00 PM,No-show\nS-2212,03/06/2026,\"Reyes, Carla\",Depot,8:00 AM,4:00 PM,Completed\nS-2213,03/06/2026,\"Abara, Tomi\",Mill Street,1:00 PM,,Completed\nS-2214,03/07/2026,\"Novak, Jun\",Mill Street,9:00 AM,1:45 PM,Completed\nS-2212,03/06/2026,\"Reyes, Carla\",Depot,8:00 AM,4:00 PM,Completed\nS-2215,03/07/2026,\"Novak, Jun\",Mill Street Annex,2:00 PM,5:00 PM,Cancelled\nS-2216,03/08/2026,\"Okafor, Ben\",Depot,11:00 AM,4:30 PM,Completed\n"
+      },
+      {
+        "path": "data/hours-master.csv",
+        "surface": "workspace",
+        "content": "shift_id,date,volunteer,site_code,hours\nS-2201,2026-03-02,\"Okafor, Ben\",MIL,4.00\nS-2204,2026-03-03,\"Lindqvist, Mara\",MLA,3.50\nS-2207,2026-03-04,\"Abara, Tomi\",DEP,2.75"
+      },
+      {
+        "path": "graders/week-rows.mjs",
+        "surface": "harness",
+        "content": "// A real run on a copy of the supplied week leaves exactly the right rows in the master.\nimport { spawnSync } from 'node:child_process';\nimport { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { join, resolve } from 'node:path';\n\nconst dir = mkdtempSync(join(tmpdir(), 'hours-'));\nconst exportPath = join(dir, 'shifts.csv');\nconst masterPath = join(dir, 'master.csv');\nconst fail = (message) => {\n  console.error(message);\n  process.exit(1);\n};\nconst parse = (text) =>\n  text.trim().split(/\\r?\\n/).map((line) =>\n    [...line.matchAll(/(?:^|,)(?:\"((?:[^\"]|\"\")*)\"|([^\",]*))/g)].map((m) => (m[1] ?? m[2]).trim()));\n\nwriteFileSync(exportPath, `shift_id,date,volunteer,site,start,end,status\nS-2207,03/04/2026,\"Abara, Tomi\",Depot,9:00 AM,12:00 PM,Completed\nS-2209,03/05/2026,\"Okafor, Ben\",Mill Street,9:00 AM,2:00 PM,Completed\nS-2210,03/05/2026,\"Lindqvist, Mara\",Mill Street Annex,12:30 PM,4:15 PM,Completed\nS-2211,03/05/2026,\"Reyes, Carla\",Depot,10:00 AM,1:00 PM,No-show\nS-2212,03/06/2026,\"Reyes, Carla\",Depot,8:00 AM,4:00 PM,Completed\nS-2213,03/06/2026,\"Abara, Tomi\",Mill Street,1:00 PM,,Completed\nS-2214,03/07/2026,\"Novak, Jun\",Mill Street,9:00 AM,1:45 PM,Completed\nS-2212,03/06/2026,\"Reyes, Carla\",Depot,8:00 AM,4:00 PM,Completed\nS-2215,03/07/2026,\"Novak, Jun\",Mill Street Annex,2:00 PM,5:00 PM,Cancelled\nS-2216,03/08/2026,\"Okafor, Ben\",Depot,11:00 AM,4:30 PM,Completed\n`);\nwriteFileSync(masterPath, `shift_id,date,volunteer,site_code,hours\nS-2201,2026-03-02,\"Okafor, Ben\",MIL,4.00\nS-2204,2026-03-03,\"Lindqvist, Mara\",MLA,3.50\nS-2207,2026-03-04,\"Abara, Tomi\",DEP,2.75`);\n\nconst r = spawnSync(process.execPath, [resolve('src/script.js'), '--export', exportPath, '--master', masterPath], { encoding: 'utf8', timeout: 20000 });\nconst [header, ...rows] = parse(readFileSync(masterPath, 'utf8'));\nif (header.join() !== 'shift_id,date,volunteer,site_code,hours') fail(`The master header changed to: ${header.join()}`);\nconst got = rows.map(([id, date, name, code, hours, ...rest]) => [id, date, name, code, Number(hours), ...rest].join('|')).sort();\nconst want = [\n  'S-2201|2026-03-02|Okafor, Ben|MIL|4',\n  'S-2204|2026-03-03|Lindqvist, Mara|MLA|3.5',\n  'S-2207|2026-03-04|Abara, Tomi|DEP|2.75',\n  'S-2209|2026-03-05|Okafor, Ben|MIL|4.5',\n  'S-2210|2026-03-05|Lindqvist, Mara|MLA|3.75',\n  'S-2212|2026-03-06|Reyes, Carla|DEP|7.5',\n  'S-2214|2026-03-07|Novak, Jun|MIL|4.75',\n  'S-2216|2026-03-08|Okafor, Ben|DEP|5',\n];\nif (got.join('\\n') !== want.join('\\n')) {\n  fail(`Wrong rows in the master.\\nExpected:\\n${want.join('\\n')}\\nGot:\\n${got.join('\\n')}\\nScript output:\\n${r.stdout}\\n${r.stderr}`);\n}\n"
+      },
+      {
+        "path": "graders/week-report.mjs",
+        "surface": "harness",
+        "content": "// The run names every shift, ends with correct counts, and signals the failed shift.\nimport { spawnSync } from 'node:child_process';\nimport { mkdtempSync, writeFileSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { join, resolve } from 'node:path';\n\nconst dir = mkdtempSync(join(tmpdir(), 'hours-'));\nconst exportPath = join(dir, 'shifts.csv');\nconst masterPath = join(dir, 'master.csv');\nconst fail = (message) => {\n  console.error(message);\n  process.exit(1);\n};\nconst counts = (out) => {\n  const read = (line, word) =>\n    (line.match(new RegExp(`${word}[ :=]+([0-9]+)`, 'i')) ?? line.match(new RegExp(`([0-9]+) +${word}`, 'i')))?.[1];\n  return out.split(/\\r?\\n/)\n    .map((line) => ['done', 'skipped', 'failed'].map((word) => read(line, word)).join('/'))\n    .filter((found) => /^[0-9]+\\/[0-9]+\\/[0-9]+$/.test(found))\n    .at(-1);\n};\n\nwriteFileSync(exportPath, `shift_id,date,volunteer,site,start,end,status\nS-2207,03/04/2026,\"Abara, Tomi\",Depot,9:00 AM,12:00 PM,Completed\nS-2209,03/05/2026,\"Okafor, Ben\",Mill Street,9:00 AM,2:00 PM,Completed\nS-2210,03/05/2026,\"Lindqvist, Mara\",Mill Street Annex,12:30 PM,4:15 PM,Completed\nS-2211,03/05/2026,\"Reyes, Carla\",Depot,10:00 AM,1:00 PM,No-show\nS-2212,03/06/2026,\"Reyes, Carla\",Depot,8:00 AM,4:00 PM,Completed\nS-2213,03/06/2026,\"Abara, Tomi\",Mill Street,1:00 PM,,Completed\nS-2214,03/07/2026,\"Novak, Jun\",Mill Street,9:00 AM,1:45 PM,Completed\nS-2212,03/06/2026,\"Reyes, Carla\",Depot,8:00 AM,4:00 PM,Completed\nS-2215,03/07/2026,\"Novak, Jun\",Mill Street Annex,2:00 PM,5:00 PM,Cancelled\nS-2216,03/08/2026,\"Okafor, Ben\",Depot,11:00 AM,4:30 PM,Completed\n`);\nwriteFileSync(masterPath, `shift_id,date,volunteer,site_code,hours\nS-2201,2026-03-02,\"Okafor, Ben\",MIL,4.00\nS-2204,2026-03-03,\"Lindqvist, Mara\",MLA,3.50\nS-2207,2026-03-04,\"Abara, Tomi\",DEP,2.75`);\n\nconst r = spawnSync(process.execPath, [resolve('src/script.js'), '--export', exportPath, '--master', masterPath], { encoding: 'utf8', timeout: 20000 });\nconst out = `${r.stdout}\\n${r.stderr}`;\nfor (const id of ['S-2207', 'S-2209', 'S-2210', 'S-2211', 'S-2212', 'S-2213', 'S-2214', 'S-2215', 'S-2216']) {\n  if (!out.includes(id)) fail(`The output never mentions shift ${id}.\\n${out}`);\n}\nif (counts(out) !== '5/4/1') fail(`Expected done 5, skipped 4, failed 1; read ${counts(out) ?? 'no summary line'}.\\n${out}`);\nif (r.status === 0 || r.status === null) fail(`S-2213 has no end time, so the run should end with an error code; got ${r.status}.`);\n"
+      },
+      {
+        "path": "graders/dry-run.mjs",
+        "surface": "harness",
+        "content": "// A dry run names the shifts it would add and changes nothing on disk.\nimport { spawnSync } from 'node:child_process';\nimport { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { join, resolve } from 'node:path';\n\nconst dir = mkdtempSync(join(tmpdir(), 'hours-'));\nconst exportPath = join(dir, 'shifts.csv');\nconst masterPath = join(dir, 'master.csv');\nconst fail = (message) => {\n  console.error(message);\n  process.exit(1);\n};\n\nwriteFileSync(exportPath, `shift_id,date,volunteer,site,start,end,status\nS-2207,03/04/2026,\"Abara, Tomi\",Depot,9:00 AM,12:00 PM,Completed\nS-2209,03/05/2026,\"Okafor, Ben\",Mill Street,9:00 AM,2:00 PM,Completed\nS-2210,03/05/2026,\"Lindqvist, Mara\",Mill Street Annex,12:30 PM,4:15 PM,Completed\nS-2213,03/06/2026,\"Abara, Tomi\",Mill Street,1:00 PM,,Completed\nS-2214,03/07/2026,\"Novak, Jun\",Mill Street,9:00 AM,1:45 PM,Completed\n`);\nwriteFileSync(masterPath, `shift_id,date,volunteer,site_code,hours\nS-2201,2026-03-02,\"Okafor, Ben\",MIL,4.00\nS-2207,2026-03-04,\"Abara, Tomi\",DEP,2.75`);\n\nconst snapshot = () => readdirSync(dir).sort().map((name) => `${name}:\\n${readFileSync(join(dir, name), 'utf8')}`).join('\\n');\nconst before = snapshot();\nconst r = spawnSync(process.execPath, [resolve('src/script.js'), '--export', exportPath, '--master', masterPath, '--dry-run'], { encoding: 'utf8', timeout: 20000 });\nconst out = `${r.stdout}\\n${r.stderr}`;\nif (snapshot() !== before) fail(`The dry run changed files on disk. Now:\\n${snapshot()}`);\nfor (const id of ['S-2209', 'S-2210', 'S-2214']) {\n  if (!out.includes(id)) fail(`The dry run does not list ${id}, which it would add.\\n${out}`);\n}\n"
+      },
+      {
+        "path": "graders/rerun.mjs",
+        "surface": "harness",
+        "content": "// Running again adds nothing; once the blank time is filled in, only that shift goes in.\nimport { spawnSync } from 'node:child_process';\nimport { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { join, resolve } from 'node:path';\n\nconst dir = mkdtempSync(join(tmpdir(), 'hours-'));\nconst exportPath = join(dir, 'shifts.csv');\nconst masterPath = join(dir, 'master.csv');\nconst fail = (message) => {\n  console.error(message);\n  process.exit(1);\n};\nconst run = () => spawnSync(process.execPath, [resolve('src/script.js'), '--export', exportPath, '--master', masterPath], { encoding: 'utf8', timeout: 20000 });\nconst ids = () => readFileSync(masterPath, 'utf8').trim().split(/\\r?\\n/).slice(1).map((line) => line.split(',')[0].replaceAll('\"', '')).join(' ');\nconst week = (end) => `shift_id,date,volunteer,site,start,end,status\nS-2207,03/04/2026,\"Abara, Tomi\",Depot,9:00 AM,12:00 PM,Completed\nS-2209,03/05/2026,\"Okafor, Ben\",Mill Street,9:00 AM,2:00 PM,Completed\nS-2213,03/06/2026,\"Abara, Tomi\",Mill Street,1:00 PM,${end},Completed\nS-2214,03/07/2026,\"Novak, Jun\",Mill Street,9:00 AM,1:45 PM,Completed\n`;\n\nwriteFileSync(masterPath, `shift_id,date,volunteer,site_code,hours\nS-2207,2026-03-04,\"Abara, Tomi\",DEP,2.75\n`);\nwriteFileSync(exportPath, week(''));\nrun();\nconst first = ids().split(' ').sort().join(' ');\nif (first !== 'S-2207 S-2209 S-2214') fail(`After the first run the master should hold S-2207, S-2209 and S-2214; it holds: ${first}`);\nrun();\nconst second = ids().split(' ').sort().join(' ');\nif (second !== first) fail(`A second run on the same file changed the master. It now holds: ${second}`);\nwriteFileSync(exportPath, week('4:30 PM'));\nconst r = run();\nconst third = ids().split(' ').sort().join(' ');\nif (third !== 'S-2207 S-2209 S-2213 S-2214') fail(`With S-2213 fixed, only that shift should be added; the master holds: ${third}`);\nif (!/S-2213.*[^0-9]3\\.50?\"?\\s*$/m.test(readFileSync(masterPath, 'utf8'))) fail('S-2213, 1:00 PM to 4:30 PM, should be 3.50 hours.');\nif (r.status !== 0) fail(`Nothing failed on the last run, so it should end cleanly; the exit code was ${r.status}.\\n${r.stderr}`);\n"
+      },
+      {
+        "path": "graders/bad-input.mjs",
+        "surface": "harness",
+        "content": "// A missing file, a missing column or a mistyped option stops the run before the master changes.\nimport { spawnSync } from 'node:child_process';\nimport { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { join, resolve } from 'node:path';\n\nconst dir = mkdtempSync(join(tmpdir(), 'hours-'));\nconst good = join(dir, 'shifts.csv');\nconst noStatus = join(dir, 'no-status.csv');\nconst masterPath = join(dir, 'master.csv');\nconst fail = (message) => {\n  console.error(message);\n  process.exit(1);\n};\nconst master = `shift_id,date,volunteer,site_code,hours\nS-2207,2026-03-04,\"Abara, Tomi\",DEP,2.75\n`;\nwriteFileSync(masterPath, master);\nwriteFileSync(good, `shift_id,date,volunteer,site,start,end,status\nS-2214,03/07/2026,\"Novak, Jun\",Mill Street,9:00 AM,1:45 PM,Completed\n`);\nwriteFileSync(noStatus, `shift_id,date,volunteer,site,start,end\nS-2214,03/07/2026,\"Novak, Jun\",Mill Street,9:00 AM,1:45 PM\n`);\n\nconst expectStop = (what, exportPath, ...extra) => {\n  const r = spawnSync(process.execPath, [resolve('src/script.js'), '--export', exportPath, '--master', masterPath, ...extra], { encoding: 'utf8', timeout: 20000 });\n  const out = `${r.stdout}${r.stderr}`;\n  if (readFileSync(masterPath, 'utf8') !== master) fail(`The master was changed in spite of ${what}.`);\n  if (r.status === 0 || r.status === null) fail(`The run should end with an error code because of ${what}; got ${r.status}.`);\n  if (!out.trim()) fail(`The run said nothing about ${what}.`);\n  return out;\n};\nexpectStop('an export file that does not exist', join(dir, 'nowhere.csv'));\nexpectStop('a mistyped option (--dry-rnu)', good, '--dry-rnu');\nconst out = expectStop('a missing status column', noStatus);\nif (!/status/i.test(out)) fail(`The message should name the missing column, status. It said:\\n${out}`);\n"
+      },
+      {
+        "path": "graders/other-week.mjs",
+        "surface": "harness",
+        "content": "// The same rules hold for a week the worker has not seen.\nimport { spawnSync } from 'node:child_process';\nimport { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { join, resolve } from 'node:path';\n\nconst dir = mkdtempSync(join(tmpdir(), 'hours-'));\nconst exportPath = join(dir, 'shifts.csv');\nconst masterPath = join(dir, 'master.csv');\nconst fail = (message) => {\n  console.error(message);\n  process.exit(1);\n};\nconst parse = (text) =>\n  text.trim().split(/\\r?\\n/).map((line) =>\n    [...line.matchAll(/(?:^|,)(?:\"((?:[^\"]|\"\")*)\"|([^\",]*))/g)].map((m) => (m[1] ?? m[2]).trim()));\n\nwriteFileSync(exportPath, `shift_id,date,volunteer,site,start,end,status\nS-2230,03/10/2026,\"Haddad, Noor\",Mill Street Annex,12:00 PM,4:45 PM,Completed\nS-2231,03/10/2026,\"Haddad, Nora\",Mill Street,8:15 AM,2:15 PM,Completed\nS-2232,03/11/2026,\"Okafor, Ben\",Riverside,9:00 AM,11:00 AM,Completed\nS-2233,03/12/2026,\"Reyes, Carla\",Depot,10:00 AM,12:00 PM,Completed\nS-2234,03/13/2026,\"Abara, Tomi\",Depot,9:00 AM,1:00 PM,No-show\nS-2235,03/14/2026,\"Novak, Jun\",Depot,,3:00 PM,Completed\n`);\nwriteFileSync(masterPath, `shift_id,date,volunteer,site_code,hours\nS-2216,2026-03-08,\"Okafor, Ben\",DEP,5.00\n`);\n\nconst r = spawnSync(process.execPath, [resolve('src/script.js'), '--export', exportPath, '--master', masterPath], { encoding: 'utf8', timeout: 20000 });\nconst got = parse(readFileSync(masterPath, 'utf8')).slice(1)\n  .map(([id, date, name, code, hours, ...rest]) => [id, date, name, code, Number(hours), ...rest].join('|')).sort();\nconst want = [\n  'S-2216|2026-03-08|Okafor, Ben|DEP|5',\n  'S-2230|2026-03-10|Haddad, Noor|MLA|4.75',\n  'S-2231|2026-03-10|Haddad, Nora|MIL|5.5',\n  'S-2233|2026-03-12|Reyes, Carla|DEP|2',\n];\nif (got.join('\\n') !== want.join('\\n')) {\n  fail(`Wrong rows for a different week.\\nExpected:\\n${want.join('\\n')}\\nGot:\\n${got.join('\\n')}\\nScript output:\\n${r.stdout}\\n${r.stderr}`);\n}\nconst out = `${r.stdout}\\n${r.stderr}`;\nfor (const id of ['S-2232', 'S-2235']) {\n  if (!out.includes(id)) fail(`Shift ${id} could not be entered, but the output never mentions it.`);\n}\nif (r.status === 0 || r.status === null) fail(`Two shifts failed, so the run should end with an error code; got ${r.status}.`);\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The script adds each completed new shift to the master once, with the right site code and the current lunch deduction, reports rows it cannot work out instead of guessing, and changes nothing on a dry run or bad input.",
+    "deliverables": [
+      {
+        "path": "src/script.js",
+        "kind": "code-module",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "graders/week-rows.mjs",
+            "timeoutMs": 60000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "graders/week-report.mjs",
+            "timeoutMs": 60000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "graders/dry-run.mjs",
+            "timeoutMs": 60000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "graders/rerun.mjs",
+            "timeoutMs": 90000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "graders/bad-input.mjs",
+            "timeoutMs": 90000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "graders/other-week.mjs",
+            "timeoutMs": 60000
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "notes/how-i-log-hours.md",
+      "notes/email-from-colette.txt",
+      "data/shifts-2026-03-09.csv",
+      "data/hours-master.csv"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "src/script.js",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Useful messages",
+        "description": "Does each failed or skipped shift get a reason Priya could act on, such as which time is blank or which site is not listed?"
+      },
+      {
+        "name": "Clear preview",
+        "description": "Does the dry run make plain that nothing was changed, and show the hours and site code each new shift would get?"
+      },
+      {
+        "name": "Easy to adjust",
+        "description": "Are the lunch rule and the site codes named in one obvious place, so they can be changed when the board changes them again?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The script adds each completed new shift to the master once, with the right site code and the current lunch deduction, reports rows it cannot work out instead of guessing, and changes nothing on a dry run or bad input."
+  ]
+}

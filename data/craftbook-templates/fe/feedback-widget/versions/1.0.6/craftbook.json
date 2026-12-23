@@ -1,0 +1,454 @@
+{
+  "id": "feedback-widget",
+  "name": "Embeddable Feedback Widget",
+  "description": "Build a single-file embeddable feedback, contact, or rating widget — a floating button that opens a small panel with a rating, a message field, and validation, then shows a thank-you state and persists submissions to localStorage. Scopes the fields, validation, and submission behavior first, designs the floating launcher and panel, then implements an accessible, self-contained widget that drops into any page. Feedback widgets fail when submit does nothing, validation is missing, or the panel cannot be closed, so the scope phase locks the field set and the submit-and-thank-you flow before any markup.",
+  "entryStepId": "scope",
+  "triggers": [
+    "feedback widget",
+    "contact widget",
+    "rating widget",
+    "feedback form",
+    "embeddable form",
+    "support widget"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "A working feedback widget in one self-contained index.html: a floating button opens a panel with a rating and a message, bad input is blocked with inline errors, and a valid submission is saved to localStorage and thanked. The panel always closes, and the widget works by keyboard.",
+    "deliverables": [
+      {
+        "id": "widget",
+        "path": "index.html",
+        "kind": "html-page",
+        "description": "The widget on a minimal demo page, with inline CSS and vanilla JavaScript: a floating launcher and a panel with a heading, a rating control, a message textarea, an optional email field and a submit button"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "complete-page",
+        "kind": "acceptance",
+        "text": "index.html is a complete, well-formed HTML page whose scripts parse",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "index.html",
+            "bytes": 400
+          },
+          {
+            "kind": "sniff",
+            "file": "index.html",
+            "sniff": "html-complete"
+          },
+          {
+            "kind": "htmlLint",
+            "file": "index.html"
+          }
+        ]
+      },
+      {
+        "id": "self-contained",
+        "kind": "acceptance",
+        "text": "Everything is in the one file: no script or stylesheet is loaded from a CDN or any other web address",
+        "checks": [
+          {
+            "kind": "notContains",
+            "file": "index.html",
+            "pattern": "<script\\b[^>]*\\ssrc\\s*=\\s*[\"']?(?:https?:)?//",
+            "flags": "i",
+            "label": "a script loaded from a web address"
+          },
+          {
+            "kind": "notContains",
+            "file": "index.html",
+            "pattern": "<link\\b(?=[^>]*\\bstylesheet\\b)[^>]*\\shref\\s*=\\s*[\"']?(?:https?:)?//",
+            "flags": "i",
+            "label": "a stylesheet loaded from a web address"
+          }
+        ]
+      },
+      {
+        "id": "message-field",
+        "kind": "acceptance",
+        "text": "The panel has a textarea for the message",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "textarea",
+            "flags": "i",
+            "label": "a message textarea"
+          }
+        ]
+      },
+      {
+        "id": "saves-and-thanks",
+        "kind": "acceptance",
+        "text": "The code saves submissions to localStorage and has a \"thank you\" message to show afterward",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "localStorage",
+            "flags": "i",
+            "label": "localStorage storage"
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "thank",
+            "flags": "i",
+            "label": "a thank-you message"
+          }
+        ]
+      },
+      {
+        "id": "open-close",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The floating button toggles the panel open and closed, and Escape or a click outside the panel also closes it",
+        "judge": {
+          "rubric": "Does the floating button toggle the panel, and do both Escape and a click outside the panel close it?"
+        }
+      },
+      {
+        "id": "validation",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "A missing required field or a malformed email blocks submission and shows an inline error by that field; a blank email is accepted",
+        "judge": {
+          "rubric": "Does invalid input block submission with a specific inline error at the field, while a blank email is accepted?"
+        }
+      },
+      {
+        "id": "submit-works",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "A valid submit adds a timestamped entry to a localStorage array, keeping earlier entries and surviving a reload, then shows the thank-you state with a way to reset or close",
+        "judge": {
+          "rubric": "Does each valid submit append a timestamped entry that survives a reload, then show a thank-you state that can be reset or closed?"
+        }
+      },
+      {
+        "id": "keyboard",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Every control, including the rating, is labeled and works by keyboard with a visible focus style; focus moves into the panel on open and returns to the launcher on close",
+        "judge": {
+          "rubric": "Can a keyboard user open, complete, submit and close the widget, with labeled controls, visible focus, and focus moved in on open and restored on close?"
+        }
+      },
+      {
+        "id": "embeds-cleanly",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "It drops into another page without breaking it: scoped class names, no global style changes from the widget, a high z-index, and a panel that fits phone screens",
+        "judge": {
+          "rubric": "Are the widget's styles scoped and layered above page content, so it would not disturb a host page and still fits a phone screen?"
+        }
+      },
+      {
+        "id": "no-errors",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Opening, submitting and closing the widget produces no console errors",
+        "judge": {
+          "rubric": "Does the widget load, open, submit and close without any console error?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Scope",
+      "description": "fields, validation, submit + thank-you behavior",
+      "prompt": "Scope the widget. (1) Define the fields: a rating (e.g. 1-5 stars or emoji), a message textarea, and an optional email — with which are required. (2) Specify validation and the inline error messages. (3) Define the launcher (a floating button) and the panel open/close behavior (and Escape/overlay-click to close). (4) Define submission: on valid submit, store the entry in localStorage and show a thank-you state with a reset/close. (5) Write an acceptance-criteria checklist of 6-8 items, e.g. 'a floating button toggles the panel open and closed', 'the panel can be dismissed', 'required fields block submit with an inline error', 'a valid submit shows a thank-you state', 'the submission persists to localStorage', 'the widget is keyboard-accessible (focus, Escape)', 'no console errors'. Write to {{workPath}}/scope.md and via write_task_note. No design or HTML yet.\n\nThe deliverable `{{workPath}}/scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "planner",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/scope.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "design"
+    },
+    {
+      "id": "design",
+      "name": "Design",
+      "description": "launcher button, panel layout, states",
+      "prompt": "Design the widget UI. (1) Pick a palette (hex) and a fixed-position floating launcher (corner button with an icon/label). (2) Lay out the panel: heading, rating control, message field, optional email, and submit button. (3) Design the states: closed, open, validation-error, submitting, and thank-you. (4) Specify focus styles and that it overlays page content without breaking it (high z-index, contained styles). (5) Self-contained CSS, responsive. Write the visual spec to {{workPath}}/design.md and via write_task_note. No HTML yet.\n\nThe deliverable `{{workPath}}/design.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "designer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/design.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/design.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/design.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "design",
+        "maxAttempts": 3
+      },
+      "next": "build"
+    },
+    {
+      "id": "build",
+      "name": "Build",
+      "description": "implement the widget in index.html",
+      "prompt": "Implement the widget in index.html (inline CSS + JS) to the scope and design, dropped onto a minimal demo page. (1) Render the floating launcher; clicking it toggles the panel open/closed, and Escape or an overlay click closes it. (2) Build the rating control, message textarea, and optional email with the specified validation; block submit and show inline errors when invalid. (3) On valid submit, push the entry (with a timestamp) to a localStorage array and switch to the thank-you state with a reset/close. (4) Manage focus for accessibility (focus the panel on open, restore on close). (5) Keep styles contained (scoped class names, high z-index). Vanilla JS, no CDN. On a loop-back, fix only the named gaps without regressing passing criteria. write_task_note the path and passing criteria.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "index.html",
+        "minBytes": 1,
+        "sniff": "html-complete"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "index.html",
+            "bytes": 800
+          },
+          {
+            "kind": "htmlLint",
+            "file": "index.html"
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkHtmlComplete",
+            "scope": "standard",
+            "inputs": {
+              "file": "index.html"
+            }
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 4
+      },
+      "next": "evaluate"
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Exercise the widget. Open index.html if possible: open and close the panel (button, Escape, overlay), try to submit empty, then submit a valid entry, and RELOAD to confirm persistence. Check EACH criterion from {{workPath}}/scope.md and write PASS/FAIL with a reason: does the floating button toggle the panel, can it be dismissed, do required fields block submit with an inline error, does a valid submit show the thank-you state, does the submission persist to localStorage across reload, is it keyboard-accessible (focus + Escape), zero console errors? A submit that does nothing, or a panel that will not close, is a FAIL — loop back to build.\n\nThen record your verdict — this is the whole point of the loop:\n\n1. If any criterion fails, first write the specific gaps to the task notes with `write_task_note`: which file, which part, and what is missing. The \"Build\" step reads them when it fixes the work.\n2. When you have graded every criterion, write `{{workPath}}/verdict.md` with `write_artifact`. One line per criterion and no preamble: the criterion, its one-line reason, then PASS or FAIL as the last word on the line. Writing verdict.md completes this step.\n\nThe runtime routes on the verdict: every line PASS moves the task to \"Finish\"; any FAIL sends it back to \"Build\" to fix those gaps, and a review that keeps failing pauses the task for the user. Mark a criterion PASS only when it is met. The build phase's completion gate already blocked a grossly-incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "consumes": [
+        {
+          "file": "index.html"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bPASS\\b(?!\\s*/)",
+            "label": "the verdict marks its criteria PASS",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bFAIL\\b(?!\\s*/)",
+            "label": "no criterion is marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 3
+      },
+      "next": "finish"
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "terminal": true
+    }
+  ],
+  "version": "1.0.6",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

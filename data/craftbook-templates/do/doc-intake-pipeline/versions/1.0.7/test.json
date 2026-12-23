@@ -1,0 +1,130 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Sort the office scans",
+  "objective": "A right intake.py files every scan by what the page is, under the April 14 rules, with correct fields, blanks for missing facts, safe handling of rescans and the same result on a re-run.",
+  "tags": [
+    "data"
+  ],
+  "prompt": "Can you write me a Python script, intake.py, that sorts our scanned paperwork into folders and keeps a manifest of what went where? This week's scans are in inbox/, and my emails about how I want it done are in intake-notes.md. I'll run it every Friday on a fresh batch, so it needs to work on new scans too, not just these four.",
+  "setup": {
+    "projectName": "Sort the office scans",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "intake-notes.md",
+        "surface": "workspace",
+        "content": "# Emails about the scan sorting\n\n**From:** Priya Raman <priya@example.com>\n**Date:** April 2, 2026\n**Subject:** Sorting the scans\n\nHere is how I picture it. I type this and it does the rest:\n\n    python3 intake.py inbox sorted\n\nThe first folder is where the scans are, the second is where the sorted copies go (make it if it isn't there). Plain Python please, I can't install anything on the office computer. Copy the files, don't move them. I want the originals left alone.\n\nEvery file gets one type, spelled like this, and goes in that type's folder:\n\n| Type | Folder |\n|---|---|\n| invoice | payables |\n| receipt | expenses |\n| contract | legal |\n| resume | people |\n| id | ids |\n| support-ticket | helpdesk |\n| other | needs-review |\n\nGo by what the page is, not by words it happens to mention. If it isn't clearly one of the first six, it's other.\n\nFile names are date_party_number plus the original extension, with the date like 04-02-2026. Put the party and number in lowercase, and turn each run of anything that isn't a letter or digit into one hyphen, so \"Ott & Sons\" is ott-sons. If the page has no readable date use undated, and if it has no number use no-number. Files of type other just keep the name they came with.\n\nThe party is the company that issued the page. On a support ticket it's the person who raised it.\n\nPut the list in manifest.csv at the top of the sorted folder, one row per scan, with these columns:\n\n    source,type,date,party,number,total,destination,status\n\nsource is the scan's file name, destination is the path inside the sorted folder (payables/whatever.txt), and status is routed, or needs-review for type other. Only invoices and receipts have a total, written as a plain number like 1250.00. If something isn't on the page, leave the cell blank. Don't guess. For type other leave date, party, number and total all blank.\n\nPriya\n\n---\n\n**From:** Priya Raman <priya@example.com>\n**Date:** April 14, 2026\n**Subject:** Re: Sorting the scans\n\nA few changes after talking to our bookkeeper:\n\n- Receipts go in petty-cash now. The expenses folder is closed.\n- Dates should be like 2026-04-02 everywhere, file names and manifest, so they sort properly.\n- For invoices, the total I want is what we still owe after any deposit.\n- Sam sometimes scans the same page twice. Keep both. Going in order of scan file name, the first gets the normal name, the next gets -2 before the extension, then -3.\n- If I run it again on the same scans I should end up with the same sorted folder, not a second copy of everything.\n- Phone photos (.jpg) turn up in there too. It can't read those, so they're type other.\n\nEverything else stays as I had it.\n\nPriya\n"
+      },
+      {
+        "path": "inbox/scan_0412.txt",
+        "surface": "workspace",
+        "content": "Fennimore Plumbing\n118 Mill Street, Larkfield\n\nINVOICE\n\nInvoice no: FP-2208\nInvoice date: April 6, 2026\nDue date: May 6, 2026\nYour PO: 7714\nBill to: Larkfield Property Care\n\nReplace water heater, Unit 3B     $1,240.00\nLabor, 3 hours                      $246.50\n\nTotal                             $1,486.50\nDeposit received March 30, 2026    -$300.00\nBalance due                       $1,186.50\n\nThank you for your business.\n"
+      },
+      {
+        "path": "inbox/scan_0413.txt",
+        "surface": "workspace",
+        "content": "Fennimore Paint & Supply\n42 Depot Road, Larkfield\n\nRECEIPT - this is not an invoice\n\nReceipt no: 30418\nDate: [smudged, can't read]\n\n2 gal exterior white     $48.00\nRoller kit               $11.50\nTax                       $4.67\nTotal                    $64.17\nCash                     $80.00\nChange                   $15.83\n\nReturns accepted through 05/30/2026 with this receipt.\n"
+      },
+      {
+        "path": "inbox/scan_0414.txt",
+        "surface": "workspace",
+        "content": "Larkfield Property Care - Help Desk\n\nSupport ticket no: 5531\nOpened: 04/09/2026\nRaised by: Dana Whitlock\nSubject: Wrong amount on invoice FP-2208\n\nThe Fennimore Plumbing invoice dated April 6, 2026 shows $1,486.50,\nbut we already paid them a deposit on March 30. Can someone check\nwhat we really owe before it gets paid?\n"
+      },
+      {
+        "path": "inbox/scan_0415.txt",
+        "surface": "workspace",
+        "content": "Sam -\n\nBefore Friday 04/10/2026:\n- call back about the elevator contract renewal\n- see if the April invoice from Fennimore ever showed up\n- print two copies of each resume for Monday\n- find the receipt for the hallway paint\n\nThanks! P.\n"
+      },
+      {
+        "path": "grade-supplied.mjs",
+        "surface": "harness",
+        "content": "// Runs intake.py on the four supplied scans and checks the manifest and the sorted folder.\nimport { spawnSync } from \"node:child_process\";\nimport { mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, existsSync } from \"node:fs\";\nimport { tmpdir } from \"node:os\";\nimport { join, resolve } from \"node:path\";\n\nfunction fail(message) {\n  console.error(message);\n  process.exit(1);\n}\n\nfunction runIntake(source, out) {\n  for (const command of [\"python3\", \"python\"]) {\n    const result = spawnSync(command, [resolve(\"intake.py\"), source, out], {\n      cwd: process.cwd(),\n      encoding: \"utf8\",\n      timeout: 30000,\n      env: { ...process.env, PYTHONDONTWRITEBYTECODE: \"1\" },\n    });\n    if (result.error && result.error.code === \"ENOENT\") continue;\n    if (result.error) fail(`intake.py did not finish: ${result.error.message}`);\n    if (result.status !== 0) fail(`intake.py exited with ${result.status}: ${result.stderr}`);\n    return;\n  }\n  fail(\"Python 3 was not found on this machine, so intake.py could not be run\");\n}\n\nfunction parseCsv(text) {\n  const rows = [];\n  let row = [];\n  let cell = \"\";\n  let quoted = false;\n  const input = text.replace(/^\\uFEFF/, \"\");\n  for (let i = 0; i < input.length; i++) {\n    const c = input[i];\n    if (quoted) {\n      if (c === '\"' && input[i + 1] === '\"') { cell += '\"'; i++; }\n      else if (c === '\"') quoted = false;\n      else cell += c;\n    } else if (c === '\"') quoted = true;\n    else if (c === \",\") { row.push(cell); cell = \"\"; }\n    else if (c === \"\\n\") { row.push(cell); rows.push(row); row = []; cell = \"\"; }\n    else if (c !== \"\\r\") cell += c;\n  }\n  if (cell || row.length) { row.push(cell); rows.push(row); }\n  const filled = rows.filter((r) => r.some((v) => v.trim()));\n  const header = (filled.shift() || []).map((h) => h.trim());\n  return { header, rows: filled.map((r) => Object.fromEntries(header.map((h, i) => [h, (r[i] || \"\").trim()]))) };\n}\n\nfunction routedFiles(out) {\n  const found = [];\n  for (const entry of readdirSync(out, { withFileTypes: true })) {\n    if (!entry.isDirectory()) continue;\n    for (const name of readdirSync(join(out, entry.name))) found.push(`${entry.name}/${name}`);\n  }\n  return found.sort();\n}\n\nconst lastTwo = (path) => path.replace(/\\\\/g, \"/\").split(\"/\").slice(-2).join(\"/\");\nconst baseName = (path) => path.replace(/\\\\/g, \"/\").split(\"/\").pop();\nconst plain = (text) => text.toLowerCase().replace(/\\s+/g, \" \").trim();\n\nconst expected = {\n  \"scan_0412.txt\": { type: \"invoice\", date: \"2026-04-06\", party: \"Fennimore Plumbing\", number: \"FP-2208\", total: \"1186.50\", destination: \"payables/2026-04-06_fennimore-plumbing_fp-2208.txt\", status: \"routed\" },\n  \"scan_0413.txt\": { type: \"receipt\", date: \"\", party: \"Fennimore Paint & Supply\", number: \"30418\", total: \"64.17\", destination: \"petty-cash/undated_fennimore-paint-supply_30418.txt\", status: \"routed\" },\n  \"scan_0414.txt\": { type: \"support-ticket\", date: \"2026-04-09\", party: \"Dana Whitlock\", number: \"5531\", total: \"\", destination: \"helpdesk/2026-04-09_dana-whitlock_5531.txt\", status: \"routed\" },\n  \"scan_0415.txt\": { type: \"other\", date: \"\", party: \"\", number: \"\", total: \"\", destination: \"needs-review/scan_0415.txt\", status: \"needs-review\" },\n};\n\nconst work = mkdtempSync(join(tmpdir(), \"intake-\"));\nconst source = join(work, \"inbox\");\nconst out = join(work, \"sorted\");\nmkdirSync(source);\nfor (const name of Object.keys(expected)) writeFileSync(join(source, name), readFileSync(join(\"inbox\", name)));\nrunIntake(source, out);\n\nif (!existsSync(join(out, \"manifest.csv\"))) fail(\"no manifest.csv at the top of the sorted folder\");\nconst manifest = parseCsv(readFileSync(join(out, \"manifest.csv\"), \"utf8\"));\nfor (const column of [\"source\", \"type\", \"date\", \"party\", \"number\", \"total\", \"destination\", \"status\"]) {\n  if (!manifest.header.includes(column)) fail(`manifest.csv has no \"${column}\" column`);\n}\nif (manifest.rows.length !== 4) fail(`manifest.csv has ${manifest.rows.length} rows for 4 scans`);\n\nconst problems = [];\nfor (const [name, want] of Object.entries(expected)) {\n  const row = manifest.rows.find((r) => baseName(r.source) === name);\n  if (!row) { problems.push(`${name}: no manifest row`); continue; }\n  for (const field of [\"type\", \"date\", \"party\", \"number\", \"status\"]) {\n    if (plain(row[field]) !== plain(want[field])) problems.push(`${name}: ${field} is \"${row[field]}\", expected \"${want[field]}\"`);\n  }\n  const total = row.total.replace(/[$,\\s]/g, \"\");\n  if (want.total === \"\" ? total !== \"\" : total === \"\" || Number(total) !== Number(want.total)) {\n    problems.push(`${name}: total is \"${row.total}\", expected \"${want.total}\"`);\n  }\n  if (lastTwo(row.destination) !== want.destination) problems.push(`${name}: destination is \"${row.destination}\", expected \"${want.destination}\"`);\n  const copy = join(out, want.destination);\n  if (!existsSync(copy)) problems.push(`${name}: nothing at ${want.destination}`);\n  else if (!readFileSync(copy).equals(readFileSync(join(\"inbox\", name)))) problems.push(`${name}: the copy differs from the scan`);\n}\nconst files = routedFiles(out);\nif (files.length !== 4) problems.push(`the sorted folder holds ${files.length} files for 4 scans: ${files.join(\", \")}`);\nif (problems.length) fail(problems.join(\"\\n\"));\n"
+      },
+      {
+        "path": "grade-next-batch.mjs",
+        "surface": "harness",
+        "content": "// Runs intake.py twice on a new batch: rescans, a new invoice in the same layout and a phone photo.\nimport { spawnSync } from \"node:child_process\";\nimport { mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, existsSync } from \"node:fs\";\nimport { tmpdir } from \"node:os\";\nimport { join, resolve } from \"node:path\";\n\nfunction fail(message) {\n  console.error(message);\n  process.exit(1);\n}\n\nfunction runIntake(source, out) {\n  for (const command of [\"python3\", \"python\"]) {\n    const result = spawnSync(command, [resolve(\"intake.py\"), source, out], {\n      cwd: process.cwd(),\n      encoding: \"utf8\",\n      timeout: 30000,\n      env: { ...process.env, PYTHONDONTWRITEBYTECODE: \"1\" },\n    });\n    if (result.error && result.error.code === \"ENOENT\") continue;\n    if (result.error) fail(`intake.py did not finish: ${result.error.message}`);\n    if (result.status !== 0) fail(`intake.py exited with ${result.status}: ${result.stderr}`);\n    return;\n  }\n  fail(\"Python 3 was not found on this machine, so intake.py could not be run\");\n}\n\nfunction routedFiles(out) {\n  const found = [];\n  for (const entry of readdirSync(out, { withFileTypes: true })) {\n    if (!entry.isDirectory()) continue;\n    for (const name of readdirSync(join(out, entry.name))) found.push(`${entry.name}/${name}`);\n  }\n  return found.sort();\n}\n\nconst work = mkdtempSync(join(tmpdir(), \"intake-\"));\nconst source = join(work, \"inbox\");\nconst out = join(work, \"sorted\");\nmkdirSync(source);\n\nconst invoice = readFileSync(join(\"inbox\", \"scan_0412.txt\"), \"utf8\");\nconst newInvoice = invoice\n  .replace(\"FP-2208\", \"FP-2231\")\n  .replace(\"April 6, 2026\", \"June 11, 2026\")\n  .replace(\"May 6, 2026\", \"July 11, 2026\")\n  .replace(\"March 30, 2026\", \"June 2, 2026\")\n  .replace(\"$1,240.00\", \"$1,903.50\")\n  .replace(\"$1,486.50\", \"$2,150.00\")\n  .replace(\"$300.00\", \"$500.00\")\n  .replace(\"$1,186.50\", \"$1,650.00\");\n\nconst batch = {\n  \"scan_0501.txt\": Buffer.from(invoice),\n  \"scan_0502.txt\": Buffer.from(invoice + \"\\n(second scan)\\n\"),\n  \"scan_0503.txt\": Buffer.from(invoice + \"\\n(third scan)\\n\"),\n  \"scan_0504.txt\": Buffer.from(newInvoice),\n  \"IMG_2071.jpg\": Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x81, 0x9d, 0x00, 0xff, 0xd9]),\n};\nconst expected = {\n  \"scan_0501.txt\": \"payables/2026-04-06_fennimore-plumbing_fp-2208.txt\",\n  \"scan_0502.txt\": \"payables/2026-04-06_fennimore-plumbing_fp-2208-2.txt\",\n  \"scan_0503.txt\": \"payables/2026-04-06_fennimore-plumbing_fp-2208-3.txt\",\n  \"scan_0504.txt\": \"payables/2026-06-11_fennimore-plumbing_fp-2231.txt\",\n  \"IMG_2071.jpg\": \"needs-review/IMG_2071.jpg\",\n};\nfor (const [name, bytes] of Object.entries(batch)) writeFileSync(join(source, name), bytes);\n\nfor (const pass of [\"first run\", \"second run\"]) {\n  runIntake(source, out);\n  const files = routedFiles(out);\n  const wanted = Object.values(expected).sort();\n  if (files.join(\"\\n\") !== wanted.join(\"\\n\")) {\n    fail(`${pass}: the sorted folder holds\\n  ${files.join(\"\\n  \")}\\nexpected\\n  ${wanted.join(\"\\n  \")}`);\n  }\n  for (const [name, path] of Object.entries(expected)) {\n    if (!readFileSync(join(out, path)).equals(batch[name])) fail(`${pass}: ${path} is not the copy of ${name}`);\n    if (!existsSync(join(source, name)) || !readFileSync(join(source, name)).equals(batch[name])) fail(`${pass}: the original ${name} was moved or changed`);\n  }\n  if (!existsSync(join(out, \"manifest.csv\"))) fail(`${pass}: no manifest.csv in the sorted folder`);\n  const lines = readFileSync(join(out, \"manifest.csv\"), \"utf8\").split(/\\r?\\n/).filter((line) => line.trim());\n  if (lines.length !== 6) fail(`${pass}: manifest.csv has ${lines.length - 1} rows for 5 scans`);\n  for (const [name, path] of Object.entries(expected)) {\n    const line = lines.slice(1).find((l) => l.split(\",\")[0].includes(name));\n    if (!line) fail(`${pass}: no manifest row for ${name}`);\n    if (!line.replace(/\\\\/g, \"/\").includes(path)) fail(`${pass}: the manifest row for ${name} does not give ${path}`);\n    if (name === \"scan_0504.txt\" && !/1,?650(\\.0+)?\\b/.test(line)) fail(`${pass}: the new invoice should show 1650.00 still owed: ${line}`);\n  }\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "A right intake.py files every scan by what the page is, under the April 14 rules, with correct fields, blanks for missing facts, safe handling of rescans and the same result on a re-run.",
+    "deliverables": [
+      {
+        "path": "intake.py",
+        "kind": "generic-file",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grade-supplied.mjs",
+            "timeoutMs": 60000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grade-next-batch.mjs",
+            "timeoutMs": 90000
+          },
+          {
+            "kind": "contains",
+            "file": "intake.py",
+            "pattern": "\\blegal\\b",
+            "label": "contracts have their legal folder"
+          },
+          {
+            "kind": "contains",
+            "file": "intake.py",
+            "pattern": "\\bpeople\\b",
+            "label": "resumes have their people folder"
+          },
+          {
+            "kind": "contains",
+            "file": "intake.py",
+            "pattern": "\\bids\\b",
+            "label": "IDs have their ids folder"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "intake-notes.md",
+      "inbox/scan_0412.txt",
+      "inbox/scan_0413.txt",
+      "inbox/scan_0414.txt",
+      "inbox/scan_0415.txt"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "intake.py",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Works on next week's scans",
+        "description": "Does the script classify by page headings or labeled lines, with no supplied file name, vendor or invoice number hard-coded?"
+      },
+      {
+        "name": "Easy to adjust",
+        "description": "Are the types, folders and signals kept together in one obvious place where a folder could be changed with a single edit?"
+      },
+      {
+        "name": "All types handled",
+        "description": "Do contracts, resumes and IDs have their own recognition signals and fields, even though none are in this batch?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "A right intake.py files every scan by what the page is, under the April 14 rules, with correct fields, blanks for missing facts, safe handling of rescans and the same result on a re-run."
+  ]
+}

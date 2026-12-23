@@ -1,0 +1,403 @@
+{
+  "id": "transcribe-audio",
+  "name": "Transcribe Audio or Video",
+  "description": "Convert an audio or video recording into an accurate, readable transcript using speech-to-text, with speaker labels and timestamps. Scopes the output format, speaker-labeling, and timestamp granularity FIRST so the transcript is usable downstream (search, subtitles, minutes), then transcribes the full recording end-to-end, then verifies coverage against the recording's duration and checks for dropped segments. The scope-first ordering matters because deciding timestamp cadence and speaker handling up front is what separates a clean, searchable transcript from a wall of unattributed text.",
+  "entryStepId": "scope",
+  "triggers": [
+    "transcribe this audio",
+    "transcribe a video",
+    "speech to text",
+    "get a transcript",
+    "convert recording to text"
+  ],
+  "toolsets": [
+    {
+      "toolsetId": "builtin.audio",
+      "reason": "Transcribe the supplied recording using local speech recognition."
+    }
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "A readable Markdown transcript of the whole supplied recording, true to the speaker's own words from first to last, in the format the owner asked for, with nothing dropped, summarized or invented.",
+    "deliverables": [
+      {
+        "id": "transcript",
+        "path": "transcript.md",
+        "kind": "markdown-doc",
+        "description": "The full transcript under a Markdown heading, made from the words `transcribe_audio` returns for the supplied recording (set timestamps true when timed blocks are requested). A single-voice memo is plain paragraphs unless the owner asked for labels or times."
+      }
+    ],
+    "criteria": [
+      {
+        "id": "transcript-written",
+        "kind": "acceptance",
+        "text": "transcript.md holds the transcript text under a Markdown heading (a line starting with \"#\")",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "transcript.md",
+            "bytes": 250
+          }
+        ]
+      },
+      {
+        "id": "requested-format",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "It follows the format the owner asked for. Timestamps appear only if requested; speaker labels only if requested or needed to tell speakers apart.",
+        "judge": {
+          "rubric": "Does the transcript match the requested format, with timestamps and speaker labels present where the request or conversation calls for them and absent otherwise?"
+        }
+      },
+      {
+        "id": "unusable-audio",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "If the recording is missing or silent, or speech recognition fails, the owner is told what went wrong and asked for a usable recording; no words are made up to fill the gap.",
+        "judge": {
+          "rubric": "Is the transcript based on words actually recognized from the recording, or, if that was not possible, was the owner told why and asked for a usable recording?"
+        }
+      },
+      {
+        "id": "complete",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "It runs from the speaker's actual first words to the last, keeping the greeting, every instruction and the farewell, with no passage dropped or summarized",
+        "judge": {
+          "rubric": "Does the transcript cover the whole recording, including its actual first and last words, with no passage missing or condensed?"
+        }
+      },
+      {
+        "id": "faithful",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "It keeps the speaker's wording, meaning and first-person language, and adds no dates, reasons, explanations, instructions or advice the speaker never said",
+        "judge": {
+          "rubric": "Is every statement in the transcript something the speaker said, in their own first-person wording, with nothing added or changed in meaning?"
+        }
+      },
+      {
+        "id": "true-times",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Any timestamps requested are the segment times speech recognition returned, never estimates",
+        "judge": {
+          "rubric": "If the transcript is timed, do its timestamps match the segment times returned for the recording? Answer yes if no timestamps were requested."
+        }
+      },
+      {
+        "id": "readable",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Punctuation and paragraph breaks make it easy to read, and names are corrected only where a supplied glossary supports the spelling",
+        "judge": {
+          "rubric": "Does the transcript read cleanly, with sensible punctuation and paragraphs, and with name corrections limited to those a supplied glossary supports?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Scope the transcript",
+      "description": "format, speaker labels, timestamp cadence, glossary",
+      "prompt": "List the drawer folder and copy the exact recording path. Open any supplied glossary and read the owner’s request. In {{workPath}}/scope.md record the source path and requested format. An ordinary request to type up a memo means plain paragraphs. Use timestamps or speaker labels only if requested or necessary to distinguish speakers. Keep the scope brief.\n\nThe deliverable `{{workPath}}/scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "planner",
+      "advanceWhen": {
+        "file": "{{workPath}}/scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/scope.md",
+            "bytes": 10,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "recognize",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "recognize",
+      "name": "Capture the recorded words",
+      "description": "save the speech recognition result for the transcriber and reviewer",
+      "prompt": "Read {{workPath}}/scope.md, then call transcribe_audio with audio.artifactPath set to the exact drawer path. Set timestamps true when timed blocks are requested. Save the actual returned words to {{workPath}}/speech.json with one text string; copy all of the text, from the first word through the last. If the tool returns time segments for a timed transcript, also copy their text, start and end. Keep timing metadata outside the text field. Save only words returned by the engine. For missing audio, silence or a tool error, explain the issue to the owner and ask for a usable recording.\n\nBefore working, open the artifact input `{{workPath}}/scope.md` with `read_artifact`; do not look for it in the workspace.\n\nThe deliverable `{{workPath}}/speech.json` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "developer",
+      "consumes": [
+        {
+          "file": "{{workPath}}/scope.md",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/speech.json",
+        "minBytes": 1,
+        "sniff": "json-valid",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/speech.json",
+            "bytes": 10,
+            "artifact": true
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkTranscriptWording",
+            "scope": "standard",
+            "inputs": {
+              "speechFile": "{{workPath}}/speech.json"
+            }
+          }
+        ],
+        "onReject": "recognize",
+        "maxAttempts": 3
+      },
+      "next": "transcribe",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "transcribe",
+      "name": "Transcribe the recording",
+      "description": "run STT over the full file, label speakers, timestamp",
+      "prompt": "Read {{workPath}}/scope.md and the full text in {{workPath}}/speech.json. Copy the recorded speech into transcript.md in the workspace with a heading. Keep the greeting, first-person language, every instruction and the farewell. Correct punctuation, paragraph breaks and names supported by a glossary. For timestamps requested by the owner, use the recorded segment times. For a single voice memo use plain paragraphs unless the owner asked for labels. Omit assumed dates, explanations, and advice that the speaker never said.\n\nBefore working, open the artifact inputs `{{workPath}}/scope.md`, `{{workPath}}/speech.json` with `read_artifact`; do not look for them in the workspace.",
+      "suggestedRole": "developer",
+      "consumes": [
+        {
+          "file": "{{workPath}}/scope.md",
+          "artifact": true
+        },
+        {
+          "file": "{{workPath}}/speech.json",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "transcript.md",
+        "minBytes": 1,
+        "sniff": "nonempty"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "transcript.md",
+            "bytes": 500
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkContains",
+            "scope": "standard",
+            "inputs": {
+              "file": "transcript.md",
+              "pattern": "(?:^|\\n)#{1,3}\\s+\\S",
+              "flags": "i"
+            }
+          },
+          {
+            "name": "checkTranscriptWording",
+            "scope": "standard",
+            "inputs": {
+              "speechFile": "{{workPath}}/speech.json",
+              "file": "transcript.md"
+            }
+          }
+        ],
+        "onReject": "transcribe",
+        "maxAttempts": 4
+      },
+      "next": "evaluate",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace"
+      }
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Read transcript.md beside the original text in {{workPath}}/speech.json and the owner’s request. Check the speaker’s actual first and last words and the meaning of the statements between them. Return any missing passage, invented reason, or unsourced instruction to the transcriber for correction. A plain, single-voice memo is complete in readable paragraphs. Assess timecodes only for a timed transcript and speaker labels only where the request or conversation calls for them.\n\nThen write your verdict to the artifact `{{task.dir}}/verdict.md` with `write_artifact`: one line per acceptance criterion, each marked **PASS** or **FAIL**, and for every FAIL the specific gap to fix. Then call `advance_task_step({ ref, stepId: \"evaluate\" })` with no target.\n\nThe runtime routes on what you wrote: every criterion PASS → finish; any FAIL → back to `transcribe`, where the builder fixes exactly the gaps you named. Mark PASS only for a criterion you actually checked. The build phase's completion gate already blocked a grossly incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "consumes": [
+        {
+          "file": "transcript.md"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{task.dir}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bPASS\\b",
+            "label": "verdict lists passing criteria",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bFAIL\\b",
+            "label": "no criterion marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "transcribe",
+        "maxAttempts": 3
+      },
+      "next": "finish",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "terminal": true,
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      }
+    }
+  ],
+  "version": "1.0.8",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26336"
+}

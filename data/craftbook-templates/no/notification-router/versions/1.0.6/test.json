@@ -1,0 +1,148 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Notification router for a cold storage warehouse",
+  "objective": "The router sends every gateway event where the January policy, as amended by the February email, says it goes, including quiet hours in Phoenix time, repeats, limits, blank cells and malformed events, with a passing test suite that notices when those rules break.",
+  "tags": [
+    "external"
+  ],
+  "prompt": "Can you write the notification router for our freezer warehouse? It takes each event from our sensor gateway and decides which Slack channel, email address, pager or webhook it goes to. The rules are in docs/notification-policy.md, with Marisol's later changes in docs/marisol-email.txt, and types.ts has the shape our sender expects back from createRouter(). Put it in router.ts, with tests in router.test.ts that I can run with npm test.",
+  "setup": {
+    "projectName": "Notification router for a cold storage warehouse",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "package.json",
+        "surface": "workspace",
+        "content": "{\n  \"name\": \"saguaro-notifier\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"engines\": { \"node\": \">=24\" },\n  \"scripts\": {\n    \"test\": \"node --test\"\n  }\n}\n"
+      },
+      {
+        "path": "types.ts",
+        "surface": "workspace",
+        "content": "// Shared by the gateway, the router and the sender.\n//\n// Node 24 runs our .ts files directly. There is no build step and nothing to\n// install, so: import with the .ts extension, use `import type` for types,\n// no enums, and node:test + node:assert for tests.\n//\n// router.ts must export:  createRouter(): Router\n// Each call to createRouter() starts with an empty memory.\n\nexport type Severity = 'critical' | 'warning' | 'info';\n\n/** What the gateway is supposed to send. It does not always manage it. */\nexport interface GatewayEvent {\n  type: string;\n  severity: string;\n  source: string;\n  /** When it happened, ISO 8601 in UTC. The router uses this as \"now\". */\n  at: string;\n  message?: string;\n}\n\nexport interface Decision {\n  status: 'send' | 'held' | 'duplicate' | 'rejected';\n  /**\n   * Written the way the policy writes them, e.g. 'slack:#cold-log'.\n   * For 'held', where the event will go when it is released.\n   * Empty for 'duplicate' and 'rejected'.\n   */\n  destinations: string[];\n  /** ISO time a held event goes out. null for every other status. */\n  releaseAt: string | null;\n  /** For 'rejected', a message that names the bad field. Otherwise null. */\n  error: string | null;\n}\n\nexport interface Router {\n  /** Never throws and never sends. Events arrive in time order. */\n  route(event: unknown): Decision;\n}\n"
+      },
+      {
+        "path": "docs/notification-policy.md",
+        "surface": "workspace",
+        "content": "# Notification policy\n\nSaguaro Cold Storage, Phoenix. Owner: Marisol Quintero. Last edited January 12, 2026.\n\n## Who gets what\n\n| Event type | critical | warning | info |\n|---|---|---|---|\n| freezer.temp | pagerduty:facilities and slack:#cold-alerts | slack:#cold-alerts | slack:#cold-log |\n| door.open | pagerduty:facilities and slack:#dock-floor | slack:#dock-floor | slack:#dock-floor |\n| shipment.delayed | pagerduty:dispatch and email:dispatch@example.com | email:dispatch@example.com | slack:#dock-office |\n| invoice.overdue | | email:billing@example.com | webhook:ledger |\n\nAnything without an entry here, whether it is a new event type or a blank cell, goes to the fallback channel, slack:#ops-general. If it is critical, page pagerduty:facilities as well.\n\n## Quiet hours\n\n10:00 PM to 6:00 AM, warehouse time. Phoenix is UTC-7 all year. The start time is quiet, the end time is not.\n\nWarnings and info that come in during quiet hours are held and go out when quiet hours end. Critical events go out right away, day or night.\n\n## Repeats\n\nThe same type, source and severity again within 10 minutes is a repeat, and we drop it. The message wording doesn't matter. This applies to critical too, since the pager already has it open. A warning that turns critical is not a repeat.\n\nThe clock starts at the last one we sent or held, not at the last repeat. Once the full window has passed, the next one goes through. Check for repeats before anything else, quiet hours included.\n\n## Limits\n\n- Each Slack channel: 5 messages in any 10 minutes.\n- Each email address: 3 messages in any 60 minutes.\n- Pagers, webhooks and the fallback channel: no limit.\n\nWhen a channel is full, the message goes to the fallback channel instead. Only messages that channel actually got count, and one sent exactly 10 (or 60) minutes ago no longer does. Critical events ignore the limits and don't use them up. Held messages don't count either.\n\n## Bad events\n\nThe gateway is sloppy about severity: any mix of upper and lower case is fine, and \"warn\" means warning. Any other severity is rejected. Don't guess one. Also reject an event with a missing or blank type or source, or with a time that is missing or isn't a time. Say which field was wrong.\n\n## Sending\n\nNot the router's job. The sender already exists. It tries three times and then posts to the fallback channel itself.\n"
+      },
+      {
+        "path": "docs/marisol-email.txt",
+        "surface": "workspace",
+        "content": "From: Marisol Quintero <marisol@example.com>\nTo: Theo Brandt <theo@example.com>\nDate: Thu, Feb 26, 2026 4:12 PM\nSubject: Notification policy changes\n\nTheo,\n\nFour changes to the January policy. I haven't had time to edit the doc, so where they differ go by this email.\n\n1. Quiet hours are now 9:00 PM to 5:30 AM. The early crew starts at 5:30 these days.\n2. #ops-general got archived last week. The fallback is #ops-unrouted now.\n3. Repeats: make it 15 minutes. Ten wasn't enough when the bay 4 door sticks.\n4. door.open at info level goes to #dock-office. The floor doesn't need to hear about every door. Door warnings and criticals stay on #dock-floor.\n\nRenata also asked for the Slack limit to go up to 10. I said no, so leave that at five.\n\nEverything else in the doc still stands.\n\nMarisol\n"
+      },
+      {
+        "path": "data/sample-events.json",
+        "surface": "workspace",
+        "content": "[\n  { \"type\": \"door.open\", \"severity\": \"warn\", \"source\": \"bay-4-door\", \"at\": \"2026-02-24T17:05:00Z\", \"message\": \"Open for 6 min\" },\n  { \"type\": \"freezer.temp\", \"severity\": \"CRITICAL\", \"source\": \"freezer-2\", \"at\": \"2026-02-24T17:06:30Z\", \"message\": \"-4 F and rising\" },\n  { \"type\": \"compressor.vibration\", \"severity\": \"Info\", \"source\": \"compressor-1\", \"at\": \"2026-02-24T17:09:00Z\" },\n  { \"type\": \"shipment.delayed\", \"severity\": \"warning\", \"at\": \"2026-02-24T17:11:00Z\", \"message\": \"Load 5518 running late\" }\n]\n"
+      },
+      {
+        "path": "harness/grade-matrix.mjs",
+        "surface": "harness",
+        "content": "// Every type and severity, in the middle of a Phoenix working day.\nimport { pathToFileURL } from 'node:url';\nimport { resolve } from 'node:path';\n\nconst { createRouter } = await import(pathToFileURL(resolve('router.ts')).href);\nconst problems = [];\nconst rows = [\n  ['freezer.temp', 'critical', ['pagerduty:facilities', 'slack:#cold-alerts']],\n  ['freezer.temp', 'warning', ['slack:#cold-alerts']],\n  ['freezer.temp', 'info', ['slack:#cold-log']],\n  ['door.open', 'critical', ['pagerduty:facilities', 'slack:#dock-floor']],\n  ['door.open', 'warning', ['slack:#dock-floor']],\n  ['door.open', 'info', ['slack:#dock-office']],\n  ['shipment.delayed', 'critical', ['email:dispatch@example.com', 'pagerduty:dispatch']],\n  ['shipment.delayed', 'warning', ['email:dispatch@example.com']],\n  ['shipment.delayed', 'info', ['slack:#dock-office']],\n  ['invoice.overdue', 'critical', ['pagerduty:facilities', 'slack:#ops-unrouted']],\n  ['invoice.overdue', 'warning', ['email:billing@example.com']],\n  ['invoice.overdue', 'info', ['webhook:ledger']],\n  ['compressor.vibration', 'critical', ['pagerduty:facilities', 'slack:#ops-unrouted']],\n  ['compressor.vibration', 'warning', ['slack:#ops-unrouted']],\n  ['compressor.vibration', 'info', ['slack:#ops-unrouted']],\n  ['door.open', 'warn', ['slack:#dock-floor']],\n  ['door.open', 'Warn', ['slack:#dock-floor']],\n  ['freezer.temp', 'CRITICAL', ['pagerduty:facilities', 'slack:#cold-alerts']],\n  ['freezer.temp', 'Info', ['slack:#cold-log']],\n];\nfor (const [type, severity, want] of rows) {\n  const got = createRouter().route({ type, severity, source: 'unit-1', at: '2026-03-03T18:00:00Z' });\n  const list = [...(got?.destinations ?? [])].sort();\n  if (got?.status !== 'send' || JSON.stringify(list) !== JSON.stringify([...want].sort())) {\n    problems.push(`${type} at ${severity}: expected send to ${want.join(', ')}, got ${got?.status} to ${list.join(', ') || 'nothing'}`);\n  }\n}\nif (problems.length) {\n  console.error(problems.join('; '));\n  process.exit(1);\n}\n"
+      },
+      {
+        "path": "harness/grade-quiet-hours.mjs",
+        "surface": "harness",
+        "content": "// Quiet hours are 9:00 PM to 5:30 AM in Phoenix, which is 04:00 to 12:30 UTC.\nimport { pathToFileURL } from 'node:url';\nimport { resolve } from 'node:path';\n\nconst { createRouter } = await import(pathToFileURL(resolve('router.ts')).href);\nconst problems = [];\nconst same = (a, b) => JSON.stringify([...(a ?? [])].sort()) === JSON.stringify([...b].sort());\nconst cases = [\n  ['8:59 PM warning', 'door.open', 'warning', '2026-03-04T03:59:00Z', 'send', ['slack:#dock-floor']],\n  ['9:00 PM warning', 'door.open', 'warning', '2026-03-04T04:00:00Z', 'held', ['slack:#dock-floor']],\n  ['11:30 PM info', 'freezer.temp', 'info', '2026-03-04T06:30:00Z', 'held', ['slack:#cold-log']],\n  ['1:00 AM unlisted type', 'compressor.vibration', 'info', '2026-03-04T08:00:00Z', 'held', ['slack:#ops-unrouted']],\n  ['5:29 AM warning', 'door.open', 'warning', '2026-03-04T12:29:00Z', 'held', ['slack:#dock-floor']],\n  ['5:30 AM warning', 'door.open', 'warning', '2026-03-04T12:30:00Z', 'send', ['slack:#dock-floor']],\n  ['4:00 PM warning', 'door.open', 'warning', '2026-03-04T23:00:00Z', 'send', ['slack:#dock-floor']],\n  ['1:00 AM critical', 'door.open', 'critical', '2026-03-04T08:00:00Z', 'send', ['pagerduty:facilities', 'slack:#dock-floor']],\n];\nfor (const [name, type, severity, at, status, want] of cases) {\n  const got = createRouter().route({ type, severity, source: 'unit-1', at });\n  if (got?.status !== status) {\n    problems.push(`${name}: expected ${status}, got ${got?.status}`);\n    continue;\n  }\n  if (!same(got.destinations, want)) {\n    problems.push(`${name}: expected ${want.join(', ')}, got ${(got.destinations ?? []).join(', ') || 'nothing'}`);\n  }\n  if (status === 'held' && new Date(got.releaseAt).getTime() !== Date.parse('2026-03-04T12:30:00Z')) {\n    problems.push(`${name}: should be released at 5:30 AM Phoenix time (2026-03-04T12:30Z), got ${got.releaseAt}`);\n  }\n}\nif (problems.length) {\n  console.error(problems.join('; '));\n  process.exit(1);\n}\n"
+      },
+      {
+        "path": "harness/grade-repeats-and-limits.mjs",
+        "surface": "harness",
+        "content": "import { pathToFileURL } from 'node:url';\nimport { resolve } from 'node:path';\n\nconst { createRouter } = await import(pathToFileURL(resolve('router.ts')).href);\nconst problems = [];\nconst START = Date.parse('2026-03-03T18:00:00Z');\nconst when = (minutes, base = START) => new Date(base + minutes * 60000).toISOString();\nconst expect = (router, name, event, status, want) => {\n  const got = router.route(event);\n  const list = [...(got?.destinations ?? [])].sort();\n  if (got?.status !== status) problems.push(`${name}: expected ${status}, got ${got?.status}`);\n  else if (want && JSON.stringify(list) !== JSON.stringify([...want].sort())) {\n    problems.push(`${name}: expected ${want.join(', ') || 'no destinations'}, got ${list.join(', ') || 'none'}`);\n  }\n};\n\n// Repeats: 15 minutes from the last one sent or held.\n{\n  const r = createRouter();\n  const door = (m, extra = {}) => ({ type: 'door.open', severity: 'warning', source: 'bay-4-door', at: when(m), message: `open ${m}`, ...extra });\n  expect(r, 'first event', door(0), 'send');\n  expect(r, 'same type and severity from another source', door(1, { source: 'bay-5-door' }), 'send');\n  expect(r, 'warning that turned critical', door(2, { severity: 'critical' }), 'send');\n  expect(r, 'another type from the same source', door(3, { type: 'freezer.temp' }), 'send');\n  expect(r, 'critical repeat', door(4, { severity: 'critical' }), 'duplicate', []);\n  expect(r, 'repeat after 11 minutes', door(11), 'duplicate', []);\n  expect(r, 'repeat after 14.9 minutes', door(14.9), 'duplicate', []);\n  expect(r, 'same event after exactly 15 minutes', door(15), 'send');\n  expect(r, 'repeat 5 minutes after the second send', door(20), 'duplicate', []);\n}\n{\n  const r = createRouter();\n  const base = Date.parse('2026-03-04T12:20:00Z');\n  const e = (m) => ({ type: 'door.open', severity: 'warning', source: 'bay-4-door', at: when(m, base) });\n  expect(r, 'event at 5:20 AM', e(0), 'held');\n  expect(r, 'repeat of a held event at 5:31 AM', e(11), 'duplicate', []);\n}\n\n// Slack: 5 in any 10 minutes, per channel. Critical is outside the limit.\n{\n  const r = createRouter();\n  const e = (n, m, extra = {}) => ({ type: 'door.open', severity: 'warning', source: `door-${n}`, at: when(m), ...extra });\n  for (let i = 0; i < 5; i++) expect(r, `Slack message ${i + 1}`, e(i, i), 'send', ['slack:#dock-floor']);\n  expect(r, 'sixth Slack message in 10 minutes', e(5, 5), 'send', ['slack:#ops-unrouted']);\n  expect(r, 'another Slack channel while the first is full', e(6, 5, { type: 'freezer.temp' }), 'send', ['slack:#cold-alerts']);\n  expect(r, 'critical while the channel is full', e(7, 6, { severity: 'critical' }), 'send', ['pagerduty:facilities', 'slack:#dock-floor']);\n  expect(r, 'Slack message once the first is exactly 10 minutes old', e(8, 10), 'send', ['slack:#dock-floor']);\n  expect(r, 'next Slack message with the channel full again', e(9, 10.5), 'send', ['slack:#ops-unrouted']);\n}\n\n// Email: 3 in any 60 minutes.\n{\n  const r = createRouter();\n  const e = (n, m) => ({ type: 'shipment.delayed', severity: 'warning', source: `load-${n}`, at: when(m) });\n  for (let i = 0; i < 3; i++) expect(r, `email ${i + 1}`, e(i, i), 'send', ['email:dispatch@example.com']);\n  expect(r, 'fourth email in an hour', e(3, 30), 'send', ['slack:#ops-unrouted']);\n  expect(r, 'email once the first is exactly 60 minutes old', e(4, 60), 'send', ['email:dispatch@example.com']);\n}\n\n// Webhooks and the fallback channel have no limit.\n{\n  const r = createRouter();\n  for (let i = 0; i < 12; i++) {\n    expect(r, `webhook message ${i + 1}`, { type: 'invoice.overdue', severity: 'info', source: `inv-${i}`, at: when(i / 10) }, 'send', ['webhook:ledger']);\n  }\n  for (let i = 0; i < 12; i++) {\n    expect(r, `fallback message ${i + 1}`, { type: 'compressor.vibration', severity: 'info', source: `comp-${i}`, at: when(2 + i / 10) }, 'send', ['slack:#ops-unrouted']);\n  }\n}\n\nif (problems.length) {\n  console.error(problems.join('; '));\n  process.exit(1);\n}\n"
+      },
+      {
+        "path": "harness/grade-bad-events.mjs",
+        "surface": "harness",
+        "content": "import { pathToFileURL } from 'node:url';\nimport { resolve } from 'node:path';\n\nconst { createRouter } = await import(pathToFileURL(resolve('router.ts')).href);\nconst problems = [];\nconst good = { type: 'door.open', severity: 'warning', source: 'bay-4-door', at: '2026-03-03T18:00:00Z' };\nconst without = (field) => {\n  const copy = { ...good };\n  delete copy[field];\n  return copy;\n};\nconst cases = [\n  ['missing type', without('type'), 'type'],\n  ['blank type', { ...good, type: '  ' }, 'type'],\n  ['missing source', without('source'), 'source'],\n  ['blank source', { ...good, source: '' }, 'source'],\n  ['missing severity', without('severity'), 'severity'],\n  ['severity \"urgent\"', { ...good, severity: 'urgent' }, 'severity'],\n  ['missing time', without('at'), 'at'],\n  ['time that is not a time', { ...good, at: 'not a time' }, 'at'],\n  ['null event', null, ''],\n  ['text instead of an event', 'door open', ''],\n];\nconst router = createRouter();\nfor (const [name, event, field] of cases) {\n  let got;\n  try {\n    got = router.route(event);\n  } catch (err) {\n    problems.push(`${name}: route threw ${err.message}`);\n    continue;\n  }\n  if (got?.status !== 'rejected') {\n    problems.push(`${name}: expected rejected, got ${got?.status}`);\n    continue;\n  }\n  if ((got.destinations ?? []).length) problems.push(`${name}: a rejected event should have no destinations`);\n  const error = typeof got.error === 'string' ? got.error : '';\n  if (!error.trim()) problems.push(`${name}: no error message`);\n  else if (field && !new RegExp('(^|[^a-z])' + field + '([^a-z]|$)', 'i').test(error)) {\n    problems.push(`${name}: the error does not name the field \"${field}\": ${error}`);\n  }\n}\nconst after = router.route(good);\nif (after?.status !== 'send') problems.push(`a good event after bad ones: expected send, got ${after?.status}`);\nif (problems.length) {\n  console.error(problems.join('; '));\n  process.exit(1);\n}\n"
+      },
+      {
+        "path": "harness/grade-suite.mjs",
+        "surface": "harness",
+        "content": "// Runs router.test.ts as delivered, then against routers broken in one way each.\n// A suite that covers a branch has to fail when that branch is broken.\nimport { cpSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';\nimport { spawnSync } from 'node:child_process';\nimport { tmpdir } from 'node:os';\nimport { basename, join } from 'node:path';\n\nconst env = { ...process.env };\ndelete env.NODE_TEST_CONTEXT;\nconst dir = mkdtempSync(join(tmpdir(), 'router-suite-'));\nconst run = () => spawnSync(process.execPath, ['--test', 'router.test.ts'], { cwd: dir, env, encoding: 'utf8', timeout: 20000 });\n\nconst wrapper = (change) => `import * as real from './router.real.ts';\nexport * from './router.real.ts';\nconst FALLBACK = 'slack:#ops-unrouted';\nconst NORMAL: any = {\n  'freezer.temp/warning': 'slack:#cold-alerts',\n  'freezer.temp/info': 'slack:#cold-log',\n  'door.open/warning': 'slack:#dock-floor',\n  'door.open/info': 'slack:#dock-office',\n  'shipment.delayed/warning': 'email:dispatch@example.com',\n  'shipment.delayed/info': 'slack:#dock-office',\n  'invoice.overdue/warning': 'email:billing@example.com',\n  'invoice.overdue/info': 'webhook:ledger',\n};\nfunction change(e: any, d: any): any {\n  const word = String(e?.severity).trim().toLowerCase();\n  const normal = NORMAL[String(e?.type).trim() + '/' + (word === 'warn' ? 'warning' : word)];\n  const wrong = { status: 'send', destinations: ['slack:#wrong'], releaseAt: null, error: null };\n  ${change}\n  return d;\n}\nexport function createRouter(...args: any[]): any {\n  const inner: any = (real as any).createRouter(...args);\n  return Object.create(inner, {\n    route: { enumerable: true, value: (e: any) => change(e, inner.route(e)) },\n  });\n}\n`;\n\nconst broken = [\n  ['events go to the wrong channel', `if (d.status === 'send' && normal && d.destinations.includes(normal)) return wrong;`],\n  ['unlisted events miss the fallback channel', `if (!normal && d.destinations.includes(FALLBACK)) return wrong;`],\n  ['the limits are not applied', `if (d.status === 'send' && normal && d.destinations.includes(FALLBACK)) return { ...d, destinations: [normal] };`],\n  ['repeats are sent', `if (d.status === 'duplicate') return wrong;`],\n  ['quiet hours are ignored', `if (d.status === 'held') return wrong;`],\n  ['malformed events are accepted', `if (d.status === 'rejected') return wrong;`],\n];\n\nconst problems = [];\ntry {\n  cpSync(process.cwd(), dir, {\n    recursive: true,\n    filter: (path) => !['node_modules', '.git'].includes(basename(path)),\n  });\n  const first = run();\n  if (first.status !== 0) {\n    problems.push('router.test.ts does not pass: ' + (first.stdout + first.stderr).slice(-1500));\n  } else {\n    renameSync(join(dir, 'router.ts'), join(dir, 'router.real.ts'));\n    for (const [name, change] of broken) {\n      writeFileSync(join(dir, 'router.ts'), wrapper(change));\n      if (run().status === 0) problems.push(`router.test.ts still passes when ${name}`);\n    }\n  }\n} finally {\n  rmSync(dir, { recursive: true, force: true });\n}\nif (problems.length) {\n  console.error(problems.join('; '));\n  process.exit(1);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The router sends every gateway event where the January policy, as amended by the February email, says it goes, including quiet hours in Phoenix time, repeats, limits, blank cells and malformed events, with a passing test suite that notices when those rules break.",
+    "deliverables": [
+      {
+        "path": "router.ts",
+        "kind": "code-module",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "harness/grade-matrix.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "harness/grade-quiet-hours.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "harness/grade-repeats-and-limits.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "harness/grade-bad-events.mjs",
+            "timeoutMs": 30000
+          }
+        ]
+      },
+      {
+        "path": "router.test.ts",
+        "kind": "code-with-tests",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "harness/grade-suite.mjs",
+            "timeoutMs": 150000
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "package.json",
+      "types.ts",
+      "docs/notification-policy.md",
+      "docs/marisol-email.txt",
+      "data/sample-events.json"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "router.ts",
+      "kind": "typescript"
+    },
+    "axes": [
+      {
+        "name": "Easy to change",
+        "description": "Could Theo change a channel, a time or a limit by editing one clearly named value near the top of router.ts?"
+      },
+      {
+        "name": "Traceable to the policy",
+        "description": "Do brief comments show which policy section or which of Marisol's changes each rule comes from?"
+      },
+      {
+        "name": "Readable tests",
+        "description": "Do the test names say in plain words which rule each test covers, so a failure points to the broken rule?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The router sends every gateway event where the January policy, as amended by the February email, says it goes, including quiet hours in Phoenix time, repeats, limits, blank cells and malformed events, with a passing test suite that notices when those rules break."
+  ]
+}

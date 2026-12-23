@@ -1,0 +1,147 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Move studio members to Kilnly",
+  "objective": "Eight of the eleven members land in the Kilnly file with the corrected plan names, day-first dates and signed cents, the other three are listed with true reasons, and the reconciliation shows the counts, the balance total and the field that has no home.",
+  "tags": [
+    "data"
+  ],
+  "prompt": "We're moving our pottery studio's member list from StudioBook to Kilnly. The export, Kilnly's import guide and Dana's emails about how things should carry over are all in the source folder. Please write me a migrate.py that builds the Kilnly file, and run it so I have the results too. I'll run it again on a fresh export on switch-over day, so `python3 migrate.py --dry-run` should only show me a preview and `python3 migrate.py` should do it for real.",
+  "setup": {
+    "projectName": "Move studio members to Kilnly",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "source/studiobook-members.csv",
+        "surface": "workspace",
+        "content": "Member No,Name,Email,Plan,Joined,Balance,Status,Shelf\nM-1001,\"Okafor, Chidi\",chidi.okafor@example.com,OS,14/02/2022,45.50,Active,A3\nM-1002,\"Marchetti, Ana\",ana.marchetti@example.com,HW,03/05/2022,0.00,Active,B1\nM-1003,\"Marchetti, Anna\",anna.m@example.com,CL,11/09/2022,(12.00),Paused,\nM-1004,\"Lindqvist, Per\",per.lindqvist@example.com,OS,07/01/2023,120.00,Active,A7\nM-1005,\"Test, Test\",test@example.com,OS,01/01/2023,999.00,Active,\nM-1006,\"Abara, Joy\",,HW,22/03/2023,18.25,Active,B4\nM-1007,\"van Dijk, Femke\",femke.vandijk@example.com,HW,05/06/2023,(30.75),Active,B2\nM-1008,\"Reyes, Tomas\",tomas.reyes@example.com,DI,19/08/2023,10.00,Active,\nM-1009,\"Huang, Mei\",Mei.Huang@Example.com,CL,02/10/2023,0.00,Left,\nM-1010,\"Whitlock, Sam\",sam.whitlock@example.com,OS,30/11/2023,64.10,Paused,C2\nM-1011,\"Duarte, Ines\",ines.duarte@example.com,HW,08/04/2024,7.05,Active,C5\n"
+      },
+      {
+        "path": "source/kilnly-import-guide.md",
+        "surface": "workspace",
+        "content": "# Kilnly help: importing members\n\nUpload one CSV file. The first line must be exactly:\n\n    external_id,first_name,last_name,email,plan,joined_on,balance_cents,status\n\n| Column | Required | What we accept |\n|---|---|---|\n| external_id | yes | Your own member number. If it already exists in Kilnly, that member is updated instead of added. |\n| first_name | yes | Text |\n| last_name | yes | Text, including prefixes such as \"de\" or \"van\" |\n| email | yes | One address, all lower case |\n| plan | yes | flex, class_only, studio_plus or unlimited |\n| joined_on | yes | YYYY-MM-DD |\n| balance_cents | yes | Whole number of cents with no symbol or comma. Credit is positive, money the member owes is negative (-1250). Use 0 for no balance. |\n| status | yes | active, on_hold or closed |\n\nIf any row has a missing or unaccepted value, the whole upload is refused, so take those rows out first. Kilnly does not have custom fields yet.\n"
+      },
+      {
+        "path": "source/emails-from-dana.md",
+        "surface": "workspace",
+        "content": "**From:** Dana Pryce\n**To:** Leo Santangelo\n**Date:** November 3, 2025\n**Subject:** Kilnly plans\n\nHi Leo,\n\nHere is how I'd carry the plans over: OS (open studio) becomes unlimited, HW (half week) becomes flex, CL (classes) becomes class_only.\n\nFor status, Active is active, Paused is on_hold and Left is closed. Do bring over the people who left. We need them for the tax records.\n\nKeep the member numbers exactly as they are, they're printed on the cards.\n\nDana\n\n---\n\n**From:** Dana Pryce\n**To:** Leo Santangelo\n**Date:** November 12, 2025\n**Subject:** Re: Kilnly plans\n\nHi Leo,\n\nI got one wrong. Kilnly's unlimited plan comes with 24-hour door access, which we don't offer. Open studio people should go on studio_plus. The other two are fine as I had them.\n\nA few more things from looking through the export:\n\n- StudioBook writes dates day first. It was set up by our old Dublin partner and nobody ever changed it.\n- A balance in parentheses is money the member owes us. The rest are credits.\n- M-1005 is the test account from when we set the thing up. Leave it out.\n- DI is drop-in, and Kilnly has no plan for that yet. Don't park those people on another plan. Leave them out and I'll add them by hand later.\n- If somebody has no email, leave them out too and I'll ask them for it. Please don't make one up.\n\nWhat I'd like to have in the main folder at the end:\n\n- members_import.csv, the file we upload to Kilnly\n- preview.md, what the dry run shows: the converted members, how many will load and how many are rejected\n- rejected.csv, with the columns member_no and reason, for everybody left out\n- reconciliation.md, how many members were in the export, how many loaded and how many were rejected, plus the balance total for the members who loaded so I can check it against the books. Also tell me there about anything in the export that has no place in Kilnly.\n\nThanks!\nDana\n"
+      },
+      {
+        "path": "grader/check-output.mjs",
+        "surface": "harness",
+        "content": "import { existsSync, readFileSync } from 'node:fs';\n\nfunction fail(message) {\n  console.error(message);\n  process.exit(1);\n}\n\nfunction parseCsv(text) {\n  const rows = [];\n  let row = [];\n  let cell = '';\n  let quoted = false;\n  const s = text.replace(/^\\uFEFF/, '').replace(/\\r\\n?/g, '\\n');\n  for (let i = 0; i < s.length; i++) {\n    const c = s[i];\n    if (quoted) {\n      if (c === '\"' && s[i + 1] === '\"') { cell += '\"'; i++; }\n      else if (c === '\"') quoted = false;\n      else cell += c;\n    } else if (c === '\"') quoted = true;\n    else if (c === ',') { row.push(cell.trim()); cell = ''; }\n    else if (c === '\\n') { row.push(cell.trim()); rows.push(row); row = []; cell = ''; }\n    else cell += c;\n  }\n  if (cell !== '' || row.length) { row.push(cell.trim()); rows.push(row); }\n  return rows.filter((r) => r.some((v) => v !== ''));\n}\n\nfunction load(file) {\n  if (!existsSync(file)) fail(file + ' is missing');\n  const rows = parseCsv(readFileSync(file, 'utf8'));\n  if (!rows.length) fail(file + ' is empty');\n  return rows;\n}\n\nconst header = 'external_id,first_name,last_name,email,plan,joined_on,balance_cents,status';\nconst expected = [\n  'M-1001,Chidi,Okafor,chidi.okafor@example.com,studio_plus,2022-02-14,4550,active',\n  'M-1002,Ana,Marchetti,ana.marchetti@example.com,flex,2022-05-03,0,active',\n  'M-1003,Anna,Marchetti,anna.m@example.com,class_only,2022-09-11,-1200,on_hold',\n  'M-1004,Per,Lindqvist,per.lindqvist@example.com,studio_plus,2023-01-07,12000,active',\n  'M-1007,Femke,van Dijk,femke.vandijk@example.com,flex,2023-06-05,-3075,active',\n  'M-1009,Mei,Huang,mei.huang@example.com,class_only,2023-10-02,0,closed',\n  'M-1010,Sam,Whitlock,sam.whitlock@example.com,studio_plus,2023-11-30,6410,on_hold',\n  'M-1011,Ines,Duarte,ines.duarte@example.com,flex,2024-04-08,705,active',\n];\n\nconst [gotHeader, ...gotRows] = load('members_import.csv');\nif (gotHeader.join(',') !== header) fail('members_import.csv header is wrong: ' + gotHeader.join(','));\nconst got = gotRows.map((r) => r.join(','));\nfor (const line of expected) {\n  if (!got.includes(line)) {\n    const id = line.split(',')[0];\n    fail('members_import.csv: expected ' + line + ' but found ' + (got.find((g) => g.startsWith(id + ',')) ?? 'no row for ' + id));\n  }\n}\nif (got.length !== expected.length) fail('members_import.csv should have 8 members, found ' + got.length);\n\nconst [rejHeader, ...rejRows] = load('rejected.csv');\nconst names = rejHeader.map((h) => h.toLowerCase());\nconst idAt = names.indexOf('member_no');\nconst reasonAt = names.indexOf('reason');\nif (idAt < 0 || reasonAt < 0) fail('rejected.csv needs the columns member_no and reason');\nconst ids = rejRows.map((r) => r[idAt]).sort().join(' ');\nif (ids !== 'M-1005 M-1006 M-1008') fail('rejected.csv should list M-1005, M-1006 and M-1008, found: ' + ids);\nfor (const r of rejRows) if (!r[reasonAt]) fail('rejected.csv gives no reason for ' + r[idAt]);\n"
+      },
+      {
+        "path": "grader/check-rerun.mjs",
+        "surface": "harness",
+        "content": "// Runs migrate.py the way the request says it will be run. Works in a copy of the project.\n// Where the machine has no Python 3 there is nothing to run, and the finished files are judged elsewhere.\nimport { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';\nimport { spawnSync } from 'node:child_process';\n\nfunction fail(message) {\n  console.error(message);\n  process.exit(1);\n}\n\nif (!existsSync('migrate.py')) fail('migrate.py is missing');\n\nconst python = ['python3', 'python'].find((cmd) => {\n  const r = spawnSync(cmd, ['--version'], { encoding: 'utf8', timeout: 15000 });\n  return r.status === 0 && /Python 3/.test((r.stdout || '') + (r.stderr || ''));\n});\nif (!python) process.exit(0);\n\nconst out = 'members_import.csv';\nconst source = 'source/studiobook-members.csv';\n\nfunction run(...args) {\n  const r = spawnSync(python, ['migrate.py', ...args], {\n    encoding: 'utf8',\n    timeout: 30000,\n    input: '',\n    env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' },\n  });\n  return ((r.stderr || '') + (r.stdout || '')).slice(-600);\n}\n\nfunction lines(log) {\n  if (!existsSync(out)) fail('python3 migrate.py did not write ' + out + '\\n' + log);\n  // No value in this data holds a comma or a quote, so quoting can simply be removed.\n  return readFileSync(out, 'utf8').replace(/^\\uFEFF/, '').replace(/\"/g, '').split(/\\r?\\n/).map((l) => l.trim()).filter(Boolean).slice(1);\n}\n\nrmSync(out, { force: true });\nrun('--dry-run');\nif (existsSync(out)) fail('python3 migrate.py --dry-run wrote ' + out + '; it should only preview');\n\nlet log = run();\nconst first = lines(log);\nif (first.length !== 8) fail('A real run should load 8 members, got ' + first.length + '\\n' + log);\nif (!first.includes('M-1001,Chidi,Okafor,chidi.okafor@example.com,studio_plus,2022-02-14,4550,active')) {\n  fail('A real run converts M-1001 wrongly: ' + first.find((l) => l.startsWith('M-1001')));\n}\n\n// Switch-over day: a fresh export with one new member.\nconst text = readFileSync(source, 'utf8').replace(/\\s*$/, '\\n');\nwriteFileSync(source, text + 'M-1012,\"Novak, Petra\",petra.novak@example.com,HW,09/07/2024,(15.00),Active,\\n');\nlog = run();\nconst second = lines(log);\nconst ids = second.map((l) => l.split(',')[0]);\nif (new Set(ids).size !== ids.length) fail('Running it again created duplicate members: ' + ids.join(' '));\nif (second.length !== 9) fail('After a fresh export with one new member there should be 9 members, got ' + second.length + '\\n' + log);\nconst want = 'M-1012,Petra,Novak,petra.novak@example.com,flex,2024-07-09,-1500,active';\nif (!second.includes(want)) fail('New member in a fresh export: expected ' + want + ' but found ' + second.find((l) => l.startsWith('M-1012')));\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "Eight of the eleven members land in the Kilnly file with the corrected plan names, day-first dates and signed cents, the other three are listed with true reasons, and the reconciliation shows the counts, the balance total and the field that has no home.",
+    "deliverables": [
+      {
+        "path": "migrate.py",
+        "kind": "generic-file",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-rerun.mjs",
+            "timeoutMs": 180000
+          }
+        ]
+      },
+      {
+        "path": "members_import.csv",
+        "kind": "data-file",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-output.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "contains",
+            "file": "rejected.csv",
+            "pattern": "^.*M-1006.*e-?mail",
+            "flags": "im",
+            "label": "M-1006 is rejected for having no email"
+          },
+          {
+            "kind": "contains",
+            "file": "rejected.csv",
+            "pattern": "^.*M-1008.*(?:drop[\\s-]?in|\\bDI\\b|plan)",
+            "flags": "im",
+            "label": "M-1008 is rejected because drop-in has no Kilnly plan"
+          },
+          {
+            "kind": "contains",
+            "file": "preview.md",
+            "pattern": "(?:load|import|migrat|accept|ready|convert)[\\s\\S]{0,120}\\b(?:8|eight)\\b|\\b(?:8|eight)\\b[\\s\\S]{0,120}(?:load|import|migrat|accept|ready|convert)",
+            "flags": "i",
+            "label": "the preview says 8 members will load"
+          },
+          {
+            "kind": "contains",
+            "file": "reconciliation.md",
+            "pattern": "(?:load|import|migrat|accept|went in|written|moved|transferred|kilnly|destination)[\\s\\S]{0,120}\\b(?:8|eight)\\b|\\b(?:8|eight)\\b[\\s\\S]{0,120}(?:load|import|migrat|accept|went in|written|moved|transferred|kilnly|destination)",
+            "flags": "i",
+            "label": "the reconciliation says 8 members loaded"
+          },
+          {
+            "kind": "contains",
+            "file": "reconciliation.md",
+            "pattern": "\\b193\\.90?\\b|\\b19,?390\\b",
+            "label": "the loaded members' balance total is $193.90"
+          },
+          {
+            "kind": "contains",
+            "file": "reconciliation.md",
+            "pattern": "\\bshel(?:f|ves)\\b",
+            "flags": "i",
+            "label": "the shelf column is reported as having no place in Kilnly"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "source/studiobook-members.csv",
+      "source/kilnly-import-guide.md",
+      "source/emails-from-dana.md"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "migrate.py",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Easy to act on",
+        "description": "Can Dana tell from the rejected list and the reconciliation who still needs attention and what to do about each one, without opening the export?"
+      },
+      {
+        "name": "Real comparison",
+        "description": "Does migrate.py read the written file back and compare it with the export field by field, rather than just printing that everything matched?"
+      },
+      {
+        "name": "Safe on a fresh export",
+        "description": "Would migrate.py reject an unknown plan, unknown status or unreadable date in a new export with a clear reason, rather than crash or guess?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "Eight of the eleven members land in the Kilnly file with the corrected plan names, day-first dates and signed cents, the other three are listed with true reasons, and the reconciliation shows the counts, the balance total and the field that has no home."
+  ]
+}

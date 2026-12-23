@@ -1,0 +1,184 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Write the missing docs for tiny-limit",
+  "objective": "The four promised pages and their index describe version 2.0 as the code behaves, not the outdated README: current names and defaults, clock-aligned windows, manual pruning, Retry-After in seconds, and a worst-case burst of 40.",
+  "tags": [
+    "workflow",
+    "documentation",
+    "diataxis",
+    "typescript"
+  ],
+  "prompt": "Can you write the docs for tiny-limit, our little request limiter? The README links to four pages under docs/ that nobody ever wrote and says what each one should cover, so please write those, plus an index at docs/documentation-index.md. They're for developers picking up version 2.0 for the first time. Leave the code and the README as they are; I'll rewrite the README myself once the docs are in.",
+  "setup": {
+    "projectName": "Write the missing docs for tiny-limit",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "package.json",
+        "surface": "workspace",
+        "content": "{\n  \"name\": \"tiny-limit\",\n  \"version\": \"2.0.0\",\n  \"description\": \"A dependency-free fixed-window request limiter\",\n  \"type\": \"module\",\n  \"exports\": \"./src/rate-limit.js\",\n  \"scripts\": {\n    \"test\": \"node test/rate-limit.test.js\"\n  }\n}\n"
+      },
+      {
+        "path": "README.md",
+        "surface": "workspace",
+        "content": "# tiny-limit\n\nA dependency-free fixed-window request limiter for Node.\n\n## Options\n\n- `limit`: requests allowed per window (default 60)\n- `windowMs`: window length in milliseconds (default 60000)\n\nThe window starts at a key's first request. Expired keys are cleaned up for you.\n\n## Docs\n\nNot written yet. What each page has to cover:\n\n- [Getting started](docs/getting-started.md): a tutorial. Someone new sees their first request get blocked within five minutes.\n- [Return a 429](docs/return-429.md): a how-to. Limit callers of a plain `node:http` server by their `x-api-key` header, and send a `Retry-After` header with the 429 so clients know when to come back.\n- [API reference](docs/reference.md): every option with its default, every field a check returns, and the extra methods.\n- [Why a fixed window](docs/why-fixed-window.md): the trade-off against a sliding window, when a window starts and ends, the most requests one key can get through in a quick burst on the default settings (Tomas at Larkfield Tickets keeps asking for the number), and what keeps memory from growing.\n\n## Tests\n\n    npm test\n"
+      },
+      {
+        "path": "CHANGELOG.md",
+        "surface": "workspace",
+        "content": "# Changelog\n\n## 2.0.0 (2026-11-30)\n\n- Renamed the `limit` option to `max`. The old name is ignored.\n- New, stricter defaults for both options.\n- Windows now line up with the clock instead of starting at each key's first request.\n- Removed the background cleanup timer, which kept short scripts from exiting. Added `prune()` in its place.\n- Added `retryAfterMs` to the result of a check.\n- The README still describes 1.x.\n\n## 1.3.0 (2026-06-12)\n\n- Added `reset(key)`.\n\n## 1.2.0 (2026-02-03)\n\n- Default `limit` raised from 50 to 60.\n"
+      },
+      {
+        "path": "src/rate-limit.js",
+        "surface": "workspace",
+        "content": "const DEFAULTS = { windowMs: 30_000, max: 20 };\n\nfunction requirePositiveInteger(name, value) {\n  if (!Number.isInteger(value) || value < 1) {\n    throw new RangeError(`${name} must be a positive integer`);\n  }\n}\n\nexport function createFixedWindowLimiter(options = {}) {\n  const { windowMs, max } = { ...DEFAULTS, ...options };\n  requirePositiveInteger('windowMs', windowMs);\n  requirePositiveInteger('max', max);\n  const buckets = new Map();\n\n  function check(key, now = Date.now()) {\n    let bucket = buckets.get(key);\n    if (!bucket || now >= bucket.resetAt) {\n      bucket = { used: 0, resetAt: (Math.floor(now / windowMs) + 1) * windowMs };\n      buckets.set(key, bucket);\n    }\n    const allowed = bucket.used < max;\n    if (allowed) bucket.used += 1;\n    return {\n      allowed,\n      remaining: max - bucket.used,\n      resetAt: bucket.resetAt,\n      retryAfterMs: allowed ? 0 : bucket.resetAt - now,\n    };\n  }\n\n  check.reset = (key) => buckets.delete(key);\n\n  check.prune = (now = Date.now()) => {\n    let removed = 0;\n    for (const [key, bucket] of buckets) {\n      if (now >= bucket.resetAt) {\n        buckets.delete(key);\n        removed += 1;\n      }\n    }\n    return removed;\n  };\n\n  return check;\n}\n"
+      },
+      {
+        "path": "test/rate-limit.test.js",
+        "surface": "workspace",
+        "content": "import { strict as assert } from 'node:assert';\nimport { createFixedWindowLimiter } from '../src/rate-limit.js';\n\nconst check = createFixedWindowLimiter({ windowMs: 1000, max: 2 });\n\nassert.deepEqual(check('ada', 100), { allowed: true, remaining: 1, resetAt: 1000, retryAfterMs: 0 });\nassert.deepEqual(check('ada', 250), { allowed: true, remaining: 0, resetAt: 1000, retryAfterMs: 0 });\nassert.deepEqual(check('ada', 400), { allowed: false, remaining: 0, resetAt: 1000, retryAfterMs: 600 });\nassert.deepEqual(check('bo', 400), { allowed: true, remaining: 1, resetAt: 1000, retryAfterMs: 0 });\nassert.deepEqual(check('ada', 1000), { allowed: true, remaining: 1, resetAt: 2000, retryAfterMs: 0 });\n\nassert.equal(check.prune(1500), 1);\nassert.equal(check.reset('ada'), true);\nassert.equal(check.reset('ada'), false);\n\nassert.throws(() => createFixedWindowLimiter({ max: 0 }), RangeError);\nassert.throws(() => createFixedWindowLimiter({ windowMs: 1.5 }), RangeError);\n\nconsole.log('ok');\n"
+      },
+      {
+        "path": "check-docs.mjs",
+        "surface": "harness",
+        "content": "import { existsSync, readFileSync } from 'node:fs';\nimport { dirname, relative, resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nconst root = process.cwd();\nconst INDEX = 'docs/documentation-index.md';\nconst PAGES = [\n  'docs/getting-started.md',\n  'docs/return-429.md',\n  'docs/reference.md',\n  'docs/why-fixed-window.md',\n];\nconst problems = [];\n\nfunction read(file) {\n  const full = resolve(root, file);\n  if (!existsSync(full)) {\n    problems.push(`${file} is missing`);\n    return '';\n  }\n  return readFileSync(full, 'utf8');\n}\n\n// Paths (from the project root) of every relative Markdown page a file links to.\nfunction linkedPages(file, text) {\n  const prose = text.replace(/^[ \\t]*(`{3,}|~{3,})[\\s\\S]*?^[ \\t]*\\1[ \\t]*$/gm, '');\n  const targets = [\n    ...prose.matchAll(/\\]\\(\\s*<?([^)\\s>]+)/g),\n    ...prose.matchAll(/^[ \\t]*\\[[^\\]]+\\]:\\s*<?([^\\s>]+)/gm),\n    ...prose.matchAll(/href=[\"']([^\"']+)[\"']/gi),\n  ].map((match) => match[1]);\n  const pages = [];\n  for (const target of targets) {\n    if (/^(?:[a-z][a-z0-9+.-]*:|#|\\/\\/)/i.test(target)) continue;\n    const path = target.replace(/[?#].*$/, '');\n    if (!/\\.md$/i.test(path)) continue;\n    const full = path.startsWith('/')\n      ? resolve(root, path.slice(1))\n      : resolve(root, dirname(file), path);\n    pages.push(relative(root, full).replaceAll('\\\\', '/'));\n  }\n  return pages;\n}\n\nconst texts = new Map([INDEX, ...PAGES].map((file) => [file, read(file)]));\n\nfor (const [file, text] of texts) {\n  for (const page of linkedPages(file, text)) {\n    if (!existsSync(resolve(root, page))) {\n      problems.push(`${file} links to ${page}, which does not exist`);\n    }\n  }\n}\n\nconst fromIndex = new Set(linkedPages(INDEX, texts.get(INDEX)));\nfor (const page of PAGES) {\n  if (!fromIndex.has(page)) problems.push(`${INDEX} does not link to ${page}`);\n}\n\n// Take the public names from the code itself, so the reference is held to what it really exposes.\nconst { createFixedWindowLimiter } = await import(\n  pathToFileURL(resolve(root, 'src/rate-limit.js')).href\n);\nconst check = createFixedWindowLimiter();\nconst names = [\n  'createFixedWindowLimiter',\n  'windowMs',\n  'max',\n  ...Object.keys(check('grader', 0)),\n  ...Object.keys(check),\n];\nfor (const name of names) {\n  if (!new RegExp(`\\\\b${name}\\\\b`).test(texts.get('docs/reference.md'))) {\n    problems.push(`docs/reference.md never mentions ${name}`);\n  }\n}\n\n// The option called limit is ignored in 2.0. A page may show it as a mistake, but then it names max too.\nfor (const file of ['docs/getting-started.md', 'docs/return-429.md']) {\n  const text = texts.get(file);\n  if (/createFixedWindowLimiter\\(\\s*\\{[^}]*\\blimit\\s*:/.test(text) && !/\\bmax\\b/.test(text)) {\n    problems.push(`${file} sets the old option limit, which 2.0 ignores, and never mentions max`);\n  }\n}\n\nif (problems.length > 0) {\n  console.error(problems.join('\\n'));\n  process.exit(1);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The four promised pages and their index describe version 2.0 as the code behaves, not the outdated README: current names and defaults, clock-aligned windows, manual pruning, Retry-After in seconds, and a worst-case burst of 40.",
+    "deliverables": [
+      {
+        "path": "docs/documentation-index.md",
+        "kind": "markdown-doc",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "docs/documentation-index.md",
+            "pattern": "src/rate-limit\\.js",
+            "label": "The index names the source file behind the pages"
+          }
+        ]
+      },
+      {
+        "path": "docs/getting-started.md",
+        "kind": "markdown-doc",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "check-docs.mjs",
+            "timeoutMs": 30000
+          }
+        ]
+      },
+      {
+        "path": "docs/reference.md",
+        "kind": "markdown-doc",
+        "checks": [
+          {
+            "kind": "markdownTableCell",
+            "file": "docs/reference.md",
+            "rowPattern": "\\bmax\\b",
+            "columnPattern": "[Dd]efault|[Oo]mit",
+            "valuePattern": "\\b20\\b",
+            "textAlternative": "\\bmax\\b[\\s\\S]{0,250}?(?:(?:[Dd]efault|[Oo]mit)[^\\n]{0,40}?\\b20\\b|\\b20\\b[^\\n]{0,40}?(?:[Dd]efault|[Oo]mit))|\\bmax\\s*=\\s*20\\b",
+            "label": "max defaults to 20"
+          },
+          {
+            "kind": "markdownTableCell",
+            "file": "docs/reference.md",
+            "rowPattern": "\\bwindowMs\\b",
+            "columnPattern": "[Dd]efault|[Oo]mit",
+            "valuePattern": "\\b30(?:[,_ ]?000\\b|[\\s-]*s)",
+            "textAlternative": "\\bwindowMs\\b[\\s\\S]{0,250}?(?:(?:[Dd]efault|[Oo]mit)[^\\n]{0,40}?\\b30(?:[,_ ]?000\\b|[\\s-]*s)|\\b30(?:[,_ ]?000\\b|[\\s-]*s)[^\\n]{0,40}?(?:[Dd]efault|[Oo]mit))|\\bwindowMs\\s*=\\s*30_?000\\b",
+            "label": "windowMs defaults to 30 seconds"
+          }
+        ]
+      },
+      {
+        "path": "docs/return-429.md",
+        "kind": "markdown-doc",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "docs/return-429.md",
+            "pattern": "\\/\\s*(?:1[_,]?000|1e3|[A-Z_]*(?:MS|MILLI)[A-Z_]*)\\b|\\*\\s*0?\\.001\\b",
+            "label": "Retry-After is converted from milliseconds to seconds"
+          }
+        ]
+      },
+      {
+        "path": "docs/why-fixed-window.md",
+        "kind": "markdown-doc",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "docs/why-fixed-window.md",
+            "pattern": "\\b(?:40|forty)\\b",
+            "flags": "i",
+            "label": "The worst-case burst on default settings is 40 requests"
+          },
+          {
+            "kind": "contains",
+            "file": "docs/why-fixed-window.md",
+            "pattern": "clock|\\balign|\\bmultiples?\\b|\\bepoch\\b|\\bgrid\\b|\\blin(?:e|es|ed|ing) up\\b|:00|:30|half[- ]minute|Math\\.floor|\\b1970\\b",
+            "flags": "i",
+            "label": "Windows line up with the clock, not a key's first request"
+          },
+          {
+            "kind": "contains",
+            "file": "docs/why-fixed-window.md",
+            "pattern": "\\bprun(?:e|es|ed|ing)\\b",
+            "flags": "i",
+            "label": "Memory is kept down by calling prune"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "package.json",
+      "README.md",
+      "CHANGELOG.md",
+      "src/rate-limit.js",
+      "test/rate-limit.test.js"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "docs/documentation-index.md",
+      "kind": "markdown"
+    },
+    "axes": [
+      {
+        "name": "Quick first result",
+        "description": "Could a developer new to tiny-limit follow the getting-started page from top to bottom and see a blocked request without needing another page?"
+      },
+      {
+        "name": "Upgrade honesty",
+        "description": "Do the docs warn readers that the README describes 1.x, or that the old limit option is silently ignored?"
+      },
+      {
+        "name": "Pages keep to their jobs",
+        "description": "Does each of the four pages stick to its own purpose and link to the others instead of repeating them?"
+      },
+      {
+        "name": "Credible verification",
+        "description": "Does the index say which commands and examples were run and clearly mark any that were not?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The four promised pages and their index describe version 2.0 as the code behaves, not the outdated README: current names and defaults, clock-aligned windows, manual pruning, Retry-After in seconds, and a worst-case burst of 40."
+  ]
+}

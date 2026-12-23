@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Load farm deliveries for payment",
+  "objective": "The pipeline loads exactly the payable deliveries with day-first dates, correct farm codes and cent totals, rejects every other row with its reason, and updates rather than duplicates on later runs.",
+  "tags": [
+    "external"
+  ],
+  "prompt": "Every night our scale house drops a CSV of farm deliveries in data/, and I need src/pipeline.js to turn it into out/deliveries.json so I can pay the farms from it, with anything unusable going to out/rejects.json along with why. nightly.mjs already calls it. docs/field-map.md says what each field should be, and Ines's email in docs/ covers what has changed since. Please don't use any npm packages, the machine it runs on is offline.",
+  "setup": {
+    "projectName": "Load farm deliveries for payment",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "data/deliveries_export.csv",
+        "surface": "workspace",
+        "content": "Ticket,Farm,Delivered,Item,Weight lb,Price per lb,Driver,Status\nT-2201,Alder Creek Farm,03/11/2026,\"Squash, butternut\",120,0.85,Rosa M.,OK\nT-2202,Alder Creek Dairy,03/11/2026,Butter,18.7,4.64,,OK\nT-2203,Stony Run Orchard,04/11/2026,Apples,310,$1.15,Teo Lind,OK\nT-2204,Alder Creek,04/11/2026,Kale,22,2.10,Rosa M.,OK\nT-2205,Stony Run Orchard,05/11/2026,Cider pears,64,,Teo Lind,OK\nT-2206, alder creek farm ,05/11/2026,Carrots,75,0.00,Rosa M.,OK\nT-2207,Marrow Hill,31/11/2026,Potatoes,200,0.55,Rosa M.,OK\nT-2208,Marrow Hill,13/11/2026,Potatoes,\"1,150\",0.55,Teo Lind,OK\nT-2203,Stony Run Orchard,13/11/2026,Apples,290,1.15,Teo Lind,OK\nT-2209,Marrow Hill,13/11/2026,Beets,n/a,0.90,,OK\nT-2210,Stony Run Orchard,14/11/2026,Quince,9.5,3.25,Rosa M.,VOID\nT-2211,Alder Creek Dairy,14/11/2026,\"Cheese, washed rind\",7.3,11.90,Teo Lind,OK\n"
+      },
+      {
+        "path": "data/farms.csv",
+        "surface": "workspace",
+        "content": "code,name\nACF,Alder Creek Farm\nACD,Alder Creek Dairy\nSRO,Stony Run Orchard\nMHL,Marrow Hill\n"
+      },
+      {
+        "path": "docs/field-map.md",
+        "surface": "workspace",
+        "content": "# Deliveries field map\n\nWritten September 8, 2026, for the old scale house software.\n\n## out/deliveries.json\n\nA JSON array with one object per delivery and exactly these fields:\n\n| Field | Type | Comes from |\n| --- | --- | --- |\n| ticket | string | Ticket |\n| farm_code | string | Farm, looked up by name in data/farms.csv. Trim it and ignore upper/lower case. |\n| delivered_on | string, YYYY-MM-DD | Delivered, which is MM/DD/YYYY |\n| item | string | Item |\n| weight_lb | number | Weight lb |\n| total_cents | whole number | Weight lb x Price per lb, in cents, rounded to the nearest cent |\n| driver | string or null | Driver, null when blank |\n\nTrim all text. Weights and prices sometimes have a dollar sign or a thousands comma. A blank price counts as 0.\n\nExports overlap from night to night. If a ticket is already in deliveries.json from an earlier run, update it in place and count it as loaded. Tickets that are not in tonight's export stay in the file.\n\n## out/rejects.json\n\nA JSON array, written fresh on every run, with one object per row we could not use. Each has at least:\n\n- `row`: position in the export, where the first row under the header is 1\n- `ticket`: as it was in the export\n- `reason`: one of the codes below\n\n| Reason | When |\n| --- | --- |\n| missing_ticket | Ticket is blank |\n| void | Status is VOID |\n| unknown_farm | Farm is not in farms.csv |\n| bad_date | Not a real calendar date |\n| bad_weight | Not a number, or not above zero |\n| bad_price | Not a number, or below zero |\n| duplicate | The ticket was already loaded from an earlier row of the same export. The first good row wins. |\n\nEvery row in the export ends up either loaded or rejected. Print the read, loaded and rejected counts at the end of the run.\n"
+      },
+      {
+        "path": "docs/email-ines-nov-16.txt",
+        "surface": "workspace",
+        "content": "From: Ines Calloway <ines@harrowlane.example.com>\nTo: Purchasing <purchasing@harrowlane.example.com>\nDate: Mon, 16 Nov 2026 08:42\nSubject: scale house export, two things that changed\n\nMorning,\n\nThe new scale house software went in on November 1, and the field map is out of date in two places.\n\n1. Dates now come out day first. 03/11/2026 is November 3, not March 11.\n\n2. Please don't treat a blank price as zero any more. Blank means nobody typed it in, and last month we nearly paid Stony Run nothing for a load of pears. Those should go to the rejects as bad_price so I can chase them. A price that actually says 0.00 is a donation. That one is fine and should load with a total of 0.\n\nAlso, somebody wrote just \"Alder Creek\" on a ticket. The farm and the dairy are two different businesses with two different bank accounts and I can't tell which one it was, so let it go to the rejects and I'll ask the driver.\n\nThe rest of the field map still holds.\n\nInes\n"
+      },
+      {
+        "path": "nightly.mjs",
+        "surface": "workspace",
+        "content": "// Runs at 2 a.m., after the scale house export lands in data/.\nimport { runPipeline } from './src/pipeline.js';\n\nconst counts = await runPipeline({\n  input: 'data/deliveries_export.csv',\n  farms: 'data/farms.csv',\n  outDir: 'out', // not there on a fresh machine, so the pipeline has to create it\n});\n\n// counts is { read, loaded, rejected }, all numbers\nif (counts.read !== counts.loaded + counts.rejected) {\n  console.error('Delivery counts do not add up', counts);\n  process.exitCode = 1;\n}\n"
+      },
+      {
+        "path": "grade/loaded-rows.mjs",
+        "surface": "harness",
+        "content": "import assert from 'node:assert/strict';\nimport { readFileSync, rmSync } from 'node:fs';\nimport { resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nlet done = false;\nprocess.on('exit', () => {\n  if (!done) {\n    console.error('The loaded-rows check did not finish successfully.');\n    process.exitCode = 1;\n  }\n});\nconsole.log = () => {};\n\nconst mod = await import(pathToFileURL(resolve('src/pipeline.js')).href);\nconst runPipeline = mod.runPipeline ?? mod.default?.runPipeline;\nassert.equal(typeof runPipeline, 'function', 'src/pipeline.js must export runPipeline');\n\nconst outDir = 'grade-out-loaded';\nrmSync(outDir, { recursive: true, force: true });\nawait runPipeline({ input: 'data/deliveries_export.csv', farms: 'data/farms.csv', outDir });\nconst rows = JSON.parse(readFileSync(`${outDir}/deliveries.json`, 'utf8'));\nassert.ok(Array.isArray(rows), 'deliveries.json must be a JSON array');\n\nconst make = (ticket, farm_code, delivered_on, item, weight_lb, total_cents, driver) => ({\n  ticket, farm_code, delivered_on, item, weight_lb, total_cents, driver,\n});\nconst expected = [\n  make('T-2201', 'ACF', '2026-11-03', 'Squash, butternut', 120, 10200, 'Rosa M.'),\n  make('T-2202', 'ACD', '2026-11-03', 'Butter', 18.7, 8677, null),\n  make('T-2203', 'SRO', '2026-11-04', 'Apples', 310, 35650, 'Teo Lind'),\n  make('T-2206', 'ACF', '2026-11-05', 'Carrots', 75, 0, 'Rosa M.'),\n  make('T-2208', 'MHL', '2026-11-13', 'Potatoes', 1150, 63250, 'Teo Lind'),\n  make('T-2211', 'ACD', '2026-11-14', 'Cheese, washed rind', 7.3, 8687, 'Teo Lind'),\n];\nassert.deepEqual(\n  rows.map((row) => row.ticket).sort(),\n  expected.map((row) => row.ticket),\n  `wrong tickets loaded: ${rows.map((row) => row.ticket).join(', ')}`,\n);\nfor (const want of expected) {\n  const got = rows.find((row) => row.ticket === want.ticket);\n  assert.deepEqual(got, want, `${want.ticket}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);\n}\ndone = true;\n"
+      },
+      {
+        "path": "grade/rejects-and-counts.mjs",
+        "surface": "harness",
+        "content": "import assert from 'node:assert/strict';\nimport { readFileSync, rmSync } from 'node:fs';\nimport { resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nlet done = false;\nprocess.on('exit', () => {\n  if (!done) {\n    console.error('The rejects-and-counts check did not finish successfully.');\n    process.exitCode = 1;\n  }\n});\nconsole.log = () => {};\n\nconst mod = await import(pathToFileURL(resolve('src/pipeline.js')).href);\nconst runPipeline = mod.runPipeline ?? mod.default?.runPipeline;\nassert.equal(typeof runPipeline, 'function', 'src/pipeline.js must export runPipeline');\n\nconst outDir = 'grade-out-rejects';\nrmSync(outDir, { recursive: true, force: true });\nconst counts = await runPipeline({ input: 'data/deliveries_export.csv', farms: 'data/farms.csv', outDir });\nconst rejects = JSON.parse(readFileSync(`${outDir}/rejects.json`, 'utf8'));\nassert.ok(Array.isArray(rejects), 'rejects.json must be a JSON array');\n\nconst found = rejects.map((r) => `${r.row} ${r.ticket} ${r.reason}`).sort();\nconst expected = [\n  '4 T-2204 unknown_farm',\n  '5 T-2205 bad_price',\n  '7 T-2207 bad_date',\n  '9 T-2203 duplicate',\n  '10 T-2209 bad_weight',\n  '11 T-2210 void',\n].sort();\nassert.deepEqual(found, expected, `wrong rejects: ${found.join('; ')}`);\n\nassert.equal(counts?.read, 12, `read should be 12, got ${counts?.read}`);\nassert.equal(counts.loaded, 6, `loaded should be 6, got ${counts.loaded}`);\nassert.equal(counts.rejected, 6, `rejected should be 6, got ${counts.rejected}`);\ndone = true;\n"
+      },
+      {
+        "path": "grade/later-runs.mjs",
+        "surface": "harness",
+        "content": "import assert from 'node:assert/strict';\nimport { readFileSync, rmSync, writeFileSync } from 'node:fs';\nimport { resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nlet done = false;\nprocess.on('exit', () => {\n  if (!done) {\n    console.error('The later-runs check did not finish successfully.');\n    process.exitCode = 1;\n  }\n});\nconsole.log = () => {};\n\nconst mod = await import(pathToFileURL(resolve('src/pipeline.js')).href);\nconst runPipeline = mod.runPipeline ?? mod.default?.runPipeline;\nassert.equal(typeof runPipeline, 'function', 'src/pipeline.js must export runPipeline');\n\nconst outDir = 'grade-out-later';\nconst farms = 'data/farms.csv';\nconst read = (name) => JSON.parse(readFileSync(`${outDir}/${name}`, 'utf8'));\nconst byTicket = (rows) => [...rows].sort((a, b) => String(a.ticket).localeCompare(String(b.ticket)));\nrmSync(outDir, { recursive: true, force: true });\n\n// The same export twice.\nconst input = 'data/deliveries_export.csv';\nawait runPipeline({ input, farms, outDir });\nconst first = byTicket(read('deliveries.json'));\nconst again = await runPipeline({ input, farms, outDir });\nassert.deepEqual(byTicket(read('deliveries.json')), first, 'a second run of the same export changed deliveries.json');\nassert.equal(read('rejects.json').length, 6, 'rejects.json must be written fresh on every run');\nassert.equal(again?.read, 12, 'second run: read should be 12');\nassert.equal(again.loaded, 6, 'second run: tickets updated in place count as loaded, so loaded should be 6');\nassert.equal(again.rejected, 6, 'second run: rejected should be 6');\n\n// The next night's export overlaps with the first.\nconst nextInput = 'data/grade-next-night.csv';\nwriteFileSync(nextInput, [\n  'Ticket,Farm,Delivered,Item,Weight lb,Price per lb,Driver,Status',\n  'T-2201,Alder Creek Farm,03/11/2026,\"Squash, butternut\",120,0.90,Rosa M.,OK',\n  'T-2212,Marrow Hill,02/12/2026,Parsnips,3.3,1.99,,OK',\n  ',Marrow Hill,02/12/2026,Turnips,40,0.70,Teo Lind,OK',\n  'T-2213,Marrow Hill,02/12/2026,Turnips,0,0.70,Teo Lind,OK',\n  'T-2214,Marrow Hill,29/02/2027,Turnips,40,0.70,Teo Lind,OK',\n  '',\n].join('\\n'));\nconst next = await runPipeline({ input: nextInput, farms, outDir });\nconst rows = read('deliveries.json');\nassert.deepEqual(\n  byTicket(rows).map((row) => row.ticket),\n  ['T-2201', 'T-2202', 'T-2203', 'T-2206', 'T-2208', 'T-2211', 'T-2212'],\n  'after the next export, deliveries.json must keep earlier tickets, add new ones and hold no duplicates',\n);\nassert.equal(rows.find((row) => row.ticket === 'T-2201').total_cents, 10800, 'T-2201 was not updated in place');\nconst added = rows.find((row) => row.ticket === 'T-2212');\nassert.equal(added.total_cents, 657, `T-2212 total should be 657 cents, got ${added.total_cents}`);\nassert.equal(added.delivered_on, '2026-12-02', `T-2212 date should be 2026-12-02, got ${added.delivered_on}`);\nconst reasons = read('rejects.json').map((r) => `${r.row} ${r.reason}`).sort();\nassert.deepEqual(reasons, ['3 missing_ticket', '4 bad_weight', '5 bad_date'], `wrong rejects for the next export: ${reasons.join('; ')}`);\nassert.equal(next?.read, 5, 'next export: read should be 5');\nassert.equal(next.loaded, 2, 'next export: loaded should be 2');\nassert.equal(next.rejected, 3, 'next export: rejected should be 3');\ndone = true;\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The pipeline loads exactly the payable deliveries with day-first dates, correct farm codes and cent totals, rejects every other row with its reason, and updates rather than duplicates on later runs.",
+    "deliverables": [
+      {
+        "path": "src/pipeline.js",
+        "kind": "code-module",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "src/pipeline.js",
+            "pattern": "\\brunPipeline\\b",
+            "label": "Provides the runPipeline function that nightly.mjs calls"
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grade/loaded-rows.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grade/rejects-and-counts.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grade/later-runs.mjs",
+            "timeoutMs": 30000
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "data/deliveries_export.csv",
+      "data/farms.csv",
+      "docs/field-map.md",
+      "docs/email-ines-nov-16.txt",
+      "nightly.mjs"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "src/pipeline.js",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Clear stages",
+        "description": "Can a reader point to separate extract, transform and load steps in the code without tracing the whole file?"
+      },
+      {
+        "name": "Rules easy to change",
+        "description": "Could someone change one field rule or reject reason, such as the date order, by editing a single obvious place?"
+      },
+      {
+        "name": "Useful run summary",
+        "description": "Does a run end by printing the read, loaded and rejected counts in a line the purchasing team would understand?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The pipeline loads exactly the payable deliveries with day-first dates, correct farm codes and cent totals, rejects every other row with its reason, and updates rather than duplicates on later runs."
+  ]
+}

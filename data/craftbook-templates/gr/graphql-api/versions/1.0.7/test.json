@@ -1,0 +1,136 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Front desk GraphQL API for a tool library",
+  "objective": "The API answers every front desk operation from the library export using the current 7-day loan rule, capped late fees, hidden retired tools, blank unknown costs and coded refusals, and its tests really check that.",
+  "tags": [
+    "code"
+  ],
+  "prompt": "Please build the GraphQL API that the front desk screen at our tool library will call. Priya's emails in docs/priya-emails.md say what it has to do, and our tools, members and loans are in data/library.json. Use the small GraphQL runtime we already have in lib/graphql.js, since we can't install packages on that machine. Put the API in src/schema.js and its tests in src/schema.test.js.",
+  "setup": {
+    "projectName": "Front desk GraphQL API for a tool library",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "package.json",
+        "surface": "workspace",
+        "content": "{\n  \"name\": \"millrace-tool-library\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"test\": \"node --test src/schema.test.js\" }\n}\n"
+      },
+      {
+        "path": "docs/priya-emails.md",
+        "surface": "workspace",
+        "content": "**From:** Priya Raman <priya@millrace.example.com>\n**Date:** Monday, March 2, 2026\n**Subject:** What the desk screen needs\n\nThe screen is already built, so please keep these names exactly.\n\n- `tools`: every tool we lend, with `id`, `name`, `available`, `replacementCents`\n- `member(id)`: `id`, `name`, `openLoans`, `owedCents`. An id we don't know is just null, not an error.\n- `borrowTool(input: { toolId, memberId })`: gives back the new loan\n- `returnTool(loanId)`: gives back the loan, returned today\n\nA loan has `id`, `tool`, `member`, `borrowedOn`, `dueOn`, `returnedOn`. Dates are YYYY-MM-DD.\n\nLoans run 14 days. After the due date it's 50 cents a day, up to $10 per loan. A tool due today isn't late yet. `owedCents` is the total for what the member still has out; fees on returned tools get settled at the desk, so leave those out.\n\nTwo tools out per member at most. Refuse a third, a tool that's already out, a tool or member we don't have, and a return on a loan that's unknown or already returned. A refusal is a GraphQL error with `extensions.code` set to `BAD_USER_INPUT`, and nothing gets saved.\n\nThe screen imports `createApi` from `src/schema.js` and calls `createApi({ today: '2026-03-16' })`, then `await api.execute(query, variables)`. Each `createApi` call starts from a fresh copy of the export. No `today` means the real date.\n\n---\n\n**From:** Priya Raman\n**Date:** Tuesday, March 10, 2026\n**Subject:** Re: What the desk screen needs\n\nThe committee met last night. Loans are 7 days now, and that goes for the ones already out too. Fees and the two-tool limit stay as they were.\n\nRetired tools are only in the export for the insurance people. Don't list them and don't lend them.\n\nWe never found the receipt for one of the saws. If we don't know a cost, the desk wants a blank there, not a zero.\n\nPriya\n"
+      },
+      {
+        "path": "data/library.json",
+        "surface": "workspace",
+        "content": "{\n  \"tools\": [\n    { \"id\": \"T1\", \"name\": \"Cordless Drill\", \"replacementCost\": \"89.00\", \"retired\": false },\n    { \"id\": \"T2\", \"name\": \"Tile Saw\", \"replacementCost\": \"unknown\", \"retired\": false },\n    { \"id\": \"T3\", \"name\": \"Hedge Trimmer\", \"replacementCost\": \"72.50\", \"retired\": false },\n    { \"id\": \"T4\", \"name\": \"Hedge Trimmer, Long Reach\", \"replacementCost\": \"134.00\", \"retired\": false },\n    { \"id\": \"T5\", \"name\": \"Belt Sander\", \"replacementCost\": \"60.00\", \"retired\": true },\n    { \"id\": \"T6\", \"name\": \"Spirit Level\", \"replacementCost\": \"19.99\", \"retired\": false }\n  ],\n  \"members\": [\n    { \"id\": \"M1\", \"name\": \"Dana Whitlock\" },\n    { \"id\": \"M2\", \"name\": \"Dana Whitcomb\" }\n  ],\n  \"loans\": [\n    { \"id\": \"L1\", \"toolId\": \"T1\", \"memberId\": \"M1\", \"borrowedOn\": \"2026-03-02\", \"returnedOn\": null },\n    { \"id\": \"L2\", \"toolId\": \"T4\", \"memberId\": \"M1\", \"borrowedOn\": \"2026-01-20\", \"returnedOn\": null },\n    { \"id\": \"L3\", \"toolId\": \"T3\", \"memberId\": \"M2\", \"borrowedOn\": \"2026-02-01\", \"returnedOn\": \"2026-02-20\" }\n  ]\n}\n"
+      },
+      {
+        "path": "lib/graphql.js",
+        "surface": "workspace",
+        "content": "// Small GraphQL runtime. No fragments, directives, unions or introspection.\n// const execute = createExecutor({ typeDefs, resolvers });\n// resolvers: { TypeName: { field(parent, args) {} } }; default is parent[field].\n// await execute(query, variables) gives { data, errors? }.\nconst SCALARS = {\n  ID: (v) => typeof v === 'string' || Number.isInteger(v),\n  String: (v) => typeof v === 'string',\n  Int: Number.isInteger,\n  Float: Number.isFinite,\n  Boolean: (v) => typeof v === 'boolean',\n};\n\nexport class GraphQLError extends Error {\n  constructor(message, extensions = {}) {\n    super(message);\n    this.extensions = extensions;\n  }\n}\nconst bad = (message) => new GraphQLError(message, { code: 'BAD_USER_INPUT' });\n\nfunction reader(text) {\n  const tokens = (text.match(/\"\"\"[\\s\\S]*?\"\"\"|\"(?:\\\\.|[^\"\\\\\\n])*\"|#.*|-?\\d+(?:\\.\\d+)?|\\w+|[^\\s,]/g) ?? [])\n    .filter((t) => t[0] !== '#');\n  let i = 0;\n  const next = () => {\n    if (i >= tokens.length) throw new GraphQLError('Syntax error: unexpected end');\n    return tokens[i++];\n  };\n  return {\n    next,\n    peek: () => tokens[i],\n    take: (t) => tokens[i] === t && ++i > 0,\n    expect(t) {\n      const found = next();\n      if (found !== t) throw new GraphQLError(`Syntax error: expected ${t}, found ${found}`);\n    },\n  };\n}\n\nfunction readType(r) {\n  let type;\n  if (r.take('[')) {\n    type = { list: readType(r) };\n    r.expect(']');\n  } else type = { name: r.next() };\n  return r.take('!') ? { ...type, required: true } : type;\n}\n\nfunction readPairs(r, close, vars) {\n  const out = {};\n  while (!r.take(close)) {\n    const key = r.next();\n    r.expect(':');\n    out[key] = readValue(r, vars);\n  }\n  return out;\n}\n\nfunction readValue(r, vars) {\n  const t = r.next();\n  if (t === '$') return vars[r.next()];\n  if (t === '{') return readPairs(r, '}', vars);\n  if (t === '[') {\n    const list = [];\n    while (!r.take(']')) list.push(readValue(r, vars));\n    return list;\n  }\n  if (t.startsWith('\"\"\"')) return t.slice(3, -3);\n  return /^(\"|-?\\d|(true|false|null)$)/.test(t) ? JSON.parse(t) : t;\n}\n\nfunction readDefs(r, close) {\n  const defs = {};\n  while (!r.take(close)) {\n    const name = r.next();\n    if (name[0] === '\"' || name === '$') continue;\n    const args = r.take('(') ? readDefs(r, ')') : {};\n    r.expect(':');\n    defs[name] = { args, type: readType(r) };\n    if (r.take('=')) defs[name].fallback = readValue(r, {});\n  }\n  return defs;\n}\n\nfunction readSchema(sdl) {\n  const r = reader(sdl);\n  const types = {};\n  while (r.peek()) {\n    const kind = r.next();\n    if (kind[0] === '\"') continue;\n    if (!['type', 'input', 'enum', 'scalar'].includes(kind)) throw new GraphQLError(`Unsupported: ${kind}`);\n    const def = (types[r.next()] = { kind });\n    if (kind === 'scalar') continue;\n    r.expect('{');\n    if (kind === 'enum') {\n      def.values = [];\n      while (!r.take('}')) def.values.push(r.next());\n    } else def.fields = readDefs(r, '}');\n  }\n  return types;\n}\n\nfunction readSelection(r, vars) {\n  const fields = [];\n  while (!r.take('}')) {\n    const alias = r.next();\n    const name = r.take(':') ? r.next() : alias;\n    const args = r.take('(') ? readPairs(r, ')', vars) : {};\n    fields.push({ alias, name, args, selection: r.take('{') && readSelection(r, vars) });\n  }\n  return fields;\n}\n\nfunction leaf(types, name, value, where) {\n  const custom = types[name];\n  const ok = SCALARS[name] ? SCALARS[name](value) : custom?.kind === 'scalar' || custom?.values?.includes(value);\n  if (!ok) throw bad(`${where}: ${JSON.stringify(value)} is not a valid ${name}`);\n  return name === 'ID' ? String(value) : value;\n}\n\nfunction coerce(types, type, value, where) {\n  if (value == null) {\n    if (type.required) throw bad(`${where} is required`);\n    return value;\n  }\n  if (type.list) return [value].flat().map((v) => coerce(types, type.list, v, where));\n  const { kind, fields } = types[type.name] ?? {};\n  return kind === 'input' ? coerceAll(types, fields, value, where) : leaf(types, type.name, value, where);\n}\n\nfunction coerceAll(types, defs, given, where) {\n  if (typeof given !== 'object') throw bad(`${where} must be an object`);\n  for (const key of Object.keys(given)) if (!defs[key]) throw bad(`Unknown input ${where}.${key}`);\n  const out = {};\n  for (const [key, def] of Object.entries(defs)) {\n    const value = coerce(types, def.type, given[key] === undefined ? def.fallback : given[key], `${where}.${key}`);\n    if (value !== undefined) out[key] = value;\n  }\n  return out;\n}\n\nasync function complete(run, type, value, field, path) {\n  if (value == null) {\n    if (type.required) throw new GraphQLError(`Cannot return null for non-null field ${path.join('.')}`);\n    return null;\n  }\n  if (type.list) {\n    const items = [];\n    for (const item of value) items.push(await complete(run, type.list, item, field, [...path, items.length]));\n    return items;\n  }\n  if (run.types[type.name]?.kind !== 'type') return leaf(run.types, type.name, value, path.join('.'));\n  if (!field.selection) throw new GraphQLError(`${field.name} needs a selection of fields`);\n  return select(run, type.name, value, field.selection, path);\n}\n\nasync function select(run, typeName, parent, selection, path) {\n  const out = {};\n  for (const field of selection) {\n    const at = [...path, field.alias];\n    if (field.name === '__typename') {\n      out[field.alias] = typeName;\n      continue;\n    }\n    const def = run.types[typeName]?.fields[field.name];\n    if (!def) throw new GraphQLError(`Cannot query field ${field.name} on type ${typeName}`);\n    try {\n      const args = coerceAll(run.types, def.args, field.args, field.name);\n      const resolve = run.resolvers[typeName]?.[field.name];\n      const value = await (resolve ? resolve(parent, args) : parent[field.name]);\n      out[field.alias] = await complete(run, def.type, value, field, at);\n    } catch (error) {\n      error.path ??= at;\n      if (def.type.required) throw error;\n      run.errors.push(error);\n      out[field.alias] = null;\n    }\n  }\n  return out;\n}\n\nexport function createExecutor({ typeDefs, resolvers }) {\n  const types = readSchema(typeDefs);\n  return async function execute(query, variables) {\n    const run = { types, resolvers, errors: [] };\n    let data = null;\n    try {\n      const r = reader(query);\n      let kind = 'query';\n      let defs = {};\n      if (!r.take('{')) {\n        kind = r.next();\n        if (r.peek() !== '(' && r.peek() !== '{') r.next();\n        if (r.take('(')) defs = readDefs(r, ')');\n        r.expect('{');\n      }\n      const vars = coerceAll(types, defs, variables ?? {}, 'variables');\n      data = await select(run, kind === 'mutation' ? 'Mutation' : 'Query', {}, readSelection(r, vars), []);\n    } catch (error) {\n      run.errors.push(error);\n    }\n    const errors = run.errors.map(({ message, path, extensions }) => ({ message, path, extensions }));\n    return errors.length ? { data, errors } : { data };\n  };\n}\n"
+      },
+      {
+        "path": "grader/check-api.mjs",
+        "surface": "harness",
+        "content": "import assert from 'node:assert/strict';\nimport { spawnSync } from 'node:child_process';\nimport { renameSync, rmSync, writeFileSync } from 'node:fs';\nimport { resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nconst { createApi } = await import(pathToFileURL(resolve('src/schema.js')).href);\nassert.equal(typeof createApi, 'function', 'src/schema.js must export createApi');\n\nconst open = (today = '2026-03-16') => {\n  const api = createApi({ today });\n  return {\n    async ok(query) {\n      const { data, errors } = await api.execute(query);\n      assert.ok(!errors?.length, `${query} failed: ${errors?.[0]?.message}`);\n      return data;\n    },\n    async refused(query, what) {\n      const { errors } = await api.execute(query);\n      assert.equal(errors?.[0]?.extensions?.code, 'BAD_USER_INPUT', `${what} must be refused with BAD_USER_INPUT`);\n    },\n  };\n};\nconst borrow = (tool, member) => `mutation { borrowTool(input: { toolId: \"${tool}\", memberId: \"${member}\" }) { id borrowedOn dueOn returnedOn tool { name } member { name } } }`;\nconst giveBack = (id) => `mutation { returnTool(loanId: \"${id}\") { id returnedOn } }`;\nconst member = async (api, id) => (await api.ok(`{ member(id: \"${id}\") { id name owedCents openLoans { id dueOn } } }`)).member;\nconst tools = async (api) => Object.fromEntries(\n  (await api.ok('{ tools { id name available replacementCents } }')).tools.map((t) => [t.id, [t.available, t.replacementCents]]),\n);\n\nconst start = { T1: [false, 8900], T2: [true, null], T3: [true, 7250], T4: [false, 13400], T6: [true, 1999] };\nconst desk = open();\nassert.deepEqual(await tools(desk), start, 'tools: wrong list, availability or replacementCents');\n\nconst dana = await member(desk, 'M1');\nassert.equal(dana.name, 'Dana Whitlock');\nassert.deepEqual(Object.fromEntries(dana.openLoans.map((l) => [l.id, l.dueOn])), { L1: '2026-03-09', L2: '2026-01-27' }, 'M1: wrong open loans or due dates');\nassert.equal(dana.owedCents, 1350, 'M1 owes 350 + 1000 cents on March 16');\nassert.equal((await member(open('2026-03-09'), 'M1')).owedCents, 1000, 'a tool due today is not late');\nassert.equal((await member(open('2026-03-10'), 'M1')).owedCents, 1050, 'one day late is 50 cents');\nconst other = await member(desk, 'M2');\nassert.deepEqual([other.openLoans, other.owedCents], [[], 0], 'M2 has nothing out and owes nothing');\nassert.equal(await member(desk, 'M99'), null, 'an unknown member is null');\n\nawait desk.refused(borrow('T1', 'M2'), 'a tool that is out');\nawait desk.refused(borrow('T5', 'M2'), 'a retired tool');\nawait desk.refused(borrow('T99', 'M2'), 'an unknown tool');\nawait desk.refused(borrow('T2', 'M99'), 'an unknown member');\nawait desk.refused(borrow('T2', 'M1'), 'a third loan');\nawait desk.refused(giveBack('L99'), 'returning an unknown loan');\nawait desk.refused(giveBack('L3'), 'returning a returned loan');\nassert.deepEqual(await tools(desk), start, 'a refusal must change nothing');\nassert.equal((await member(desk, 'M2')).openLoans.length, 0, 'a refusal must save no loan');\n\nconst { id, ...loan } = (await desk.ok(borrow('T2', 'M2'))).borrowTool;\nassert.deepEqual(loan, { borrowedOn: '2026-03-16', dueOn: '2026-03-23', returnedOn: null, tool: { name: 'Tile Saw' }, member: { name: 'Dana Whitcomb' } }, 'borrowTool returned the wrong loan');\nassert.ok(!['L1', 'L2', 'L3'].includes(id), 'a new loan needs its own id');\nassert.deepEqual((await member(desk, 'M2')).openLoans, [{ id, dueOn: '2026-03-23' }], 'the new loan must be saved');\nassert.equal((await tools(desk)).T2[0], false, 'a borrowed tool is not available');\nawait desk.ok(borrow('T6', 'M2'));\nawait desk.refused(borrow('T3', 'M2'), 'a third loan');\n\nassert.deepEqual((await desk.ok(giveBack('L1'))).returnTool, { id: 'L1', returnedOn: '2026-03-16' });\nawait desk.refused(giveBack('L1'), 'returning twice');\nassert.equal((await member(desk, 'M1')).owedCents, 1000, 'returned loans leave owedCents');\nassert.equal((await tools(desk)).T1[0], true, 'a returned tool is available');\nawait desk.ok(borrow('T1', 'M1'));\nassert.deepEqual(await tools(open()), start, 'each createApi call needs a fresh copy of the data');\n\n// The tests must pass, and must notice an API that loses its errors or its data.\nconst env = { ...process.env };\ndelete env.NODE_TEST_CONTEXT;\nconst runTests = () => spawnSync(process.execPath, ['src/schema.test.js'], { encoding: 'utf8', timeout: 20000, env });\nconst first = runTests();\nassert.equal(first.status, 0, `src/schema.test.js does not pass:\\n${first.stdout}${first.stderr}`);\nrenameSync('src/schema.js', 'src/schema.real.js');\ntry {\n  for (const [result, what] of [['{ data: r.data }', 'errors'], ['{ ...r, data: null }', 'data']]) {\n    writeFileSync('src/schema.js', `import * as real from './schema.real.js';\nexport * from './schema.real.js';\nexport const createApi = (options) => {\n  const api = real.createApi(options);\n  return { ...api, execute: async (...args) => { const r = await api.execute(...args); return ${result}; } };\n};\n`);\n    assert.notEqual(runTests().status, 0, `src/schema.test.js still passes when the API loses its ${what}`);\n  }\n} finally {\n  rmSync('src/schema.js', { force: true });\n  renameSync('src/schema.real.js', 'src/schema.js');\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The API answers every front desk operation from the library export using the current 7-day loan rule, capped late fees, hidden retired tools, blank unknown costs and coded refusals, and its tests really check that.",
+    "deliverables": [
+      {
+        "path": "src/schema.js",
+        "kind": "code-module",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-api.mjs",
+            "timeoutMs": 90000
+          },
+          {
+            "kind": "contains",
+            "file": "src/schema.js",
+            "pattern": "lib/graphql\\.js",
+            "label": "Uses the supplied GraphQL runtime"
+          }
+        ]
+      },
+      {
+        "path": "src/schema.test.js",
+        "kind": "code-with-tests",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "src/schema.test.js",
+            "pattern": "\\btools\\b",
+            "label": "Tests cover the tools query"
+          },
+          {
+            "kind": "contains",
+            "file": "src/schema.test.js",
+            "pattern": "\\bmember\\s*\\(",
+            "label": "Tests cover the member query"
+          },
+          {
+            "kind": "contains",
+            "file": "src/schema.test.js",
+            "pattern": "\\bborrowTool\\b",
+            "label": "Tests cover borrowTool"
+          },
+          {
+            "kind": "contains",
+            "file": "src/schema.test.js",
+            "pattern": "\\breturnTool\\b",
+            "label": "Tests cover returnTool"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "package.json",
+      "docs/priya-emails.md",
+      "data/library.json",
+      "lib/graphql.js"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "src/schema.js",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Clear refusals",
+        "description": "Does each refusal message tell the front desk volunteer which rule stopped the loan or return, in plain words?"
+      },
+      {
+        "name": "Deliberate nullability",
+        "description": "Are only the fields that can really be empty, such as replacementCents, returnedOn and member, nullable in the schema?"
+      },
+      {
+        "name": "Tests cover the rules",
+        "description": "Do the tests check the 7-day due date, the $10 fee cap, the two-tool limit, and that a refusal saves nothing?"
+      },
+      {
+        "name": "Easy to change",
+        "description": "Could someone change the loan length, daily fee or tool limit by editing one obvious place?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The API answers every front desk operation from the library export using the current 7-day loan rule, capped late fees, hidden retired tools, blank unknown costs and coded refusals, and its tests really check that."
+  ]
+}

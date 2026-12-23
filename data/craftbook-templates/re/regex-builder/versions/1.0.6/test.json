@@ -1,0 +1,134 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Ticket-code regex for the intake form",
+  "objective": "TICKET_RE and test() accept exactly the current Tarn Street ticket codes, with the email's changes overriding the older format page, and the tests pass and catch the lookalikes.",
+  "tags": [
+    "code"
+  ],
+  "prompt": "I'm adding a job-ticket field to our intake form and need a regex that accepts real ticket codes and turns away the lookalikes that keep getting through. The format is written up in docs/ticket-codes.md, and Priya's email in docs/email.txt has what changed since then plus a list of things people typed at the counter. Please put it in src/regex.js, exporting the regex as TICKET_RE and a test(input) helper, with tests in src/regex.test.js that run on plain Node.",
+  "setup": {
+    "projectName": "Ticket-code regex for the intake form",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "package.json",
+        "surface": "workspace",
+        "content": "{\n  \"name\": \"tarn-street-intake\",\n  \"version\": \"0.3.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test src/regex.test.js\"\n  }\n}\n"
+      },
+      {
+        "path": "docs/ticket-codes.md",
+        "surface": "workspace",
+        "content": "# Job ticket codes\n\nTarn Street Bindery, counter handbook. Last edited March 2023.\n\nEvery job gets a ticket code, printed on the slip and written on the job bag:\n\n    TB-2311-0042\n\nReading from the left:\n\n- **Shop.** TB is the bench, TP is the print room, TR is the repairs counter. There are no others.\n- **Year and week.** Two digits for the year, then two for the week, run together. Weeks go from 01 to 53. Not every year has a week 53, but don't worry about that here, and any two digits will do for the year. The office checks dates against the calendar separately.\n- **Serial.** Four digits, padded with zeros. It starts again at 0001 every week, so 0000 is never issued.\n- **Reprint.** Most tickets stop at the serial. If we have to redo a job, the first reprint adds -R to the end. The second is -R2, the third is -R3, and so on up to -R9. We don't write -R1, and nothing has ever gone past -R9.\n\nCapitals or small letters are both fine.\n"
+      },
+      {
+        "path": "docs/email.txt",
+        "surface": "workspace",
+        "content": "From: Priya Nand <priya@tarnstreet.example.com>\nTo: Web desk <web@tarnstreet.example.com>\nDate: Wed, 2 Dec 2026 16:12\nSubject: Re: ticket codes for the intake form\n\nHi,\n\nThe handbook page is mostly right but nobody has touched it since 2023. What's different now:\n\n1. Repairs moved out to Tarn Mill in January 2025 and their tickets have been TM ever since. The old TR jobs are closed and live in the paper ledger, so the form should refuse TR.\n\n2. We get busy enough to run past 9999 in a week. When that happens the serial simply carries on to 10000, 10001 and so on, five digits at most. Smaller numbers are still padded to four digits, never to five.\n\n3. Capitals only, please. The web shop now uses small-letter codes for its baskets, and those keep landing in our system as if they were tickets.\n\nEverything else on the page still stands.\n\nOn the form side: it calls TICKET_RE.test() directly on whatever is in the box, again on every keystroke, so the same text has to get the same answer each time. It doesn't trim anything. If there's a space, a line break or any other text around the code, refuse it and the person can fix it.\n\nHere's what people typed at the counter last month. I haven't sorted the good from the bad:\n\nTB-2601-0001\nTR-2431-0412\nTM-2618-10000\ntb-2530-0412\nTP-2053-9999\nTB-2654-0310\nTM-2618-00412\nTP-2611-24816-R2\nTB-2530-0412-R\nTB-2530-0412-R1\nTP-2611-0000\nTB-2530-412\nTM-2609-0087-R9\nticket TB-2530-0412\n\nThanks,\nPriya\n"
+      },
+      {
+        "path": "harness/grade-regex.mjs",
+        "surface": "harness",
+        "content": "import path from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nfunction fail(message) {\n  console.error(message);\n  process.exit(1);\n}\n\nlet mod;\ntry {\n  mod = await import(pathToFileURL(path.resolve('src/regex.js')).href);\n} catch (error) {\n  fail('src/regex.js could not be imported: ' + error.message);\n}\nconst { TICKET_RE, test } = mod;\nif (!(TICKET_RE instanceof RegExp)) fail('TICKET_RE is not an exported RegExp');\nif (typeof test !== 'function') fail('test is not an exported function');\n\nfunction check(input, expected) {\n  // Twice each: the same text must get the same answer every time.\n  for (let turn = 1; turn <= 2; turn += 1) {\n    const want = expected ? 'accept ' : 'refuse ';\n    const where = JSON.stringify(input.slice(0, 60)) + ' (call ' + turn + ')';\n    if (TICKET_RE.test(input) !== expected) fail('TICKET_RE should ' + want + where);\n    if (Boolean(test(input)) !== expected) fail('test() should ' + want + where);\n  }\n}\n\nconst shops = { TB: true, TP: true, TM: true, TR: false, TN: false, T: false, BT: false, tb: false, Tm: false };\nconst serials = {\n  '0001': true, '0010': true, '0412': true, '1000': true, '9999': true, '10000': true, '24816': true, '99999': true,\n  '0000': false, '00000': false, '00412': false, '09999': false, '1': false, '412': false, '100000': false, '04a2': false, '': false,\n};\nconst suffixes = {\n  '': true, '-R': true, '-R2': true, '-R5': true, '-R9': true,\n  '-R0': false, '-R1': false, '-R10': false, '-R22': false, '-r': false, '-r2': false, '-': false, 'R': false, '-2': false, '-R-R2': false,\n};\n\nfor (const [shop, shopOk] of Object.entries(shops)) {\n  for (let week = 0; week <= 99; week += 1) {\n    const weekOk = week >= 1 && week <= 53;\n    for (const [serial, serialOk] of Object.entries(serials)) {\n      for (const [suffix, suffixOk] of Object.entries(suffixes)) {\n        const code = shop + '-26' + String(week).padStart(2, '0') + '-' + serial + suffix;\n        check(code, shopOk && weekOk && serialOk && suffixOk);\n      }\n    }\n  }\n}\n\nfor (const year of ['00', '09', '19', '20', '53', '99']) check('TB-' + year + '30-0412', true);\n\nfor (const input of [\n  '', ' TB-2530-0412', 'TB-2530-0412 ', 'TB-2530-0412\\n', '\\nTB-2530-0412', 'ticket TB-2530-0412',\n  'TB-2530-0412 please', 'TB-2530-0412\\nTB-2530-0413', 'XTB-2530-0412', 'TB-2530-0412X',\n  'TB25300412', 'TB 2530 0412', 'TB-25-30-0412', 'TB-253-0412', 'TB-02530-0412', 'TB_2530_0412', 'TB-2530.0412',\n]) check(input, false);\n\nconst started = performance.now();\nfor (const input of [\n  'TB-2530-' + '1'.repeat(50000) + 'x',\n  'TB-2530-0412' + '-R'.repeat(50000),\n  'TB-2530-0412-R' + '2'.repeat(50000) + '!',\n  'TB-'.repeat(50000),\n]) check(input, false);\nif (performance.now() - started > 2000) fail('Long near-miss inputs took more than two seconds');\n"
+      },
+      {
+        "path": "harness/grade-tests.mjs",
+        "surface": "harness",
+        "content": "import { spawnSync } from 'node:child_process';\nimport { cpSync, existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';\nimport os from 'node:os';\nimport path from 'node:path';\n\nconst dir = mkdtempSync(path.join(os.tmpdir(), 'ticket-tests-'));\nlet problem = '';\n\nfunction runTests() {\n  const env = { ...process.env };\n  delete env.NODE_TEST_CONTEXT;\n  return spawnSync(process.execPath, ['src/regex.test.js'], { cwd: dir, env, encoding: 'utf8', timeout: 20000 });\n}\n\n// Each stand-in gets one thing wrong that a thorough test file must notice.\nconst standIns = {\n  'the 2023 handbook rules': '/^T[BPR]-\\\\d{2}(?:0[1-9]|[1-4]\\\\d|5[0-3])-(?!0000)\\\\d{4}(?:-R[2-9]?)?$/i',\n  'small letters': '/^T[BPM]-\\\\d{2}(?:0[1-9]|[1-4]\\\\d|5[0-3])-(?:(?!0000)\\\\d{4}|[1-9]\\\\d{4})(?:-R[2-9]?)?$/i',\n  'a code inside other text': '/T[BPM]-\\\\d{2}(?:0[1-9]|[1-4]\\\\d|5[0-3])-(?:(?!0000)\\\\d{4}|[1-9]\\\\d{4})(?:-R[2-9]?)?/',\n  'any week number': '/^T[BPM]-\\\\d{4}-(?:(?!0000)\\\\d{4}|[1-9]\\\\d{4})(?:-R[2-9]?)?$/',\n};\n\ntry {\n  for (const name of ['package.json', 'src', 'docs']) {\n    if (existsSync(name)) cpSync(name, path.join(dir, name), { recursive: true });\n  }\n  const real = runTests();\n  if (real.status !== 0) {\n    problem = 'src/regex.test.js does not pass against src/regex.js:\\n' + (real.stdout + real.stderr).slice(-1500);\n  } else {\n    const file = path.join(dir, 'src', 'regex.js');\n    renameSync(file, path.join(dir, 'src', 'regex.original.js'));\n    for (const [name, literal] of Object.entries(standIns)) {\n      writeFileSync(file, [\n        \"export * from './regex.original.js';\",\n        'export const TICKET_RE = ' + literal + ';',\n        'export function test(input) { return TICKET_RE.test(input); }',\n        '',\n      ].join('\\n'));\n      if (runTests().status === 0) {\n        problem = 'src/regex.test.js still passes with a regex that wrongly allows ' + name;\n        break;\n      }\n    }\n  }\n} catch (error) {\n  problem = 'The tests could not be run: ' + error.message;\n} finally {\n  rmSync(dir, { recursive: true, force: true });\n}\n\nif (problem) {\n  console.error(problem);\n  process.exit(1);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "TICKET_RE and test() accept exactly the current Tarn Street ticket codes, with the email's changes overriding the older format page, and the tests pass and catch the lookalikes.",
+    "deliverables": [
+      {
+        "path": "src/regex.js",
+        "kind": "code-module",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "harness/grade-regex.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "contains",
+            "file": "src/regex.js",
+            "pattern": "\\bTICKET_RE\\b",
+            "label": "The regex is named TICKET_RE"
+          },
+          {
+            "kind": "contains",
+            "file": "src/regex.js",
+            "pattern": "(?:\\/\\/|\\/\\*)\\s*\\S",
+            "label": "The module has comments explaining the pattern"
+          }
+        ]
+      },
+      {
+        "path": "src/regex.test.js",
+        "kind": "code-with-tests",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "harness/grade-tests.mjs",
+            "timeoutMs": 120000
+          },
+          {
+            "kind": "contains",
+            "file": "src/regex.test.js",
+            "pattern": "['\"`][^'\"`\\n]*regex\\.js['\"`]",
+            "label": "The tests load src/regex.js"
+          },
+          {
+            "kind": "contains",
+            "file": "src/regex.test.js",
+            "pattern": "\\bTR\\b",
+            "label": "The tests cover the retired TR shop code"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "package.json",
+      "docs/ticket-codes.md",
+      "docs/email.txt"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "src/regex.js",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Explained pattern",
+        "description": "Do the comments in src/regex.js explain each part of the pattern in terms of the ticket code (shop, year and week, serial, reprint), so the web desk could change it later?"
+      },
+      {
+        "name": "Counter list covered",
+        "description": "Do the tests include all 14 entries from Priya's list, each sorted correctly into accepted or refused?"
+      },
+      {
+        "name": "Useful near-misses",
+        "description": "Do the tests go beyond the list with boundary cases such as weeks 00 and 53, surrounding spaces or line breaks, and reprints past -R9?"
+      },
+      {
+        "name": "Backtracking shown safe",
+        "description": "Does a test feed the regex a long near-miss and assert that it finishes quickly?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "TICKET_RE and test() accept exactly the current Tarn Street ticket codes, with the email's changes overriding the older format page, and the tests pass and catch the lookalikes."
+  ]
+}

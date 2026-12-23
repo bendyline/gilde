@@ -1,0 +1,121 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Tool library database diagram",
+  "objective": "The diagram shows the seven current tables with their current fields and exactly nine relationships, each between the right tables with the right cardinality, under the library's name and the revised go-live date.",
+  "tags": [
+    "html-page"
+  ],
+  "prompt": "I need an entity relationship diagram of the Fernhill Tool Library database for Jonah, who starts working on it next week. My notes are in source/database-notes.md and Dele's later email is in source/dele-email.txt. Make it a web page I can open, drawn in Mermaid so we can edit it later, with every table's fields, the table and field names exactly as we use them, and how many of each record can link to the other. Put the library's name and the go-live date at the top.",
+  "setup": {
+    "projectName": "Tool library database diagram",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "source/database-notes.md",
+        "surface": "workspace",
+        "content": "# Fernhill Tool Library: database notes\n\nMarta, November 9, 2026. Written up after the call with Dele.\n\nGo-live: January 18, 2027\n\n## Tables\n\nThe first field in each table is its primary key. Any other field ending in `_id` points at another table.\n\n**branch**: one of our lending locations.\n- branch_id (int)\n- name (text)\n- address (text)\n\n**member**: anyone who has signed up. Repair volunteers are members too, there is no separate list of them.\n- member_id (int)\n- full_name (text)\n- phone (text)\n- joined_on (date)\n\n**tool_type**: a catalog entry, such as \"cordless drill\" or \"tile cutter\".\n- tool_type_id (int)\n- name (text)\n- category (text)\n\n**tool**: one physical item on a shelf. We have six cordless drills, so that is six tools and one tool type. Each tool has one type and one home branch.\n- tool_id (int)\n- tool_type_id (int)\n- branch_id (int)\n- serial_no (text)\n\n**loan**: a member borrowing something. Each loan belongs to one member. We keep loans forever, including returned ones.\n- loan_id (int)\n- member_id (int)\n- loaned_on (date)\n- due_on (date)\n- returned_on (date)\n\n**loan_item**: a loan can cover several tools, so the tools on it are listed here.\n- loan_item_id (int)\n- loan_id (int)\n- tool_id (int)\n\n**hold**: a member waiting for something that is out. A hold is for a type of tool (\"any cordless drill\"), never for one particular item. One member and one type per hold.\n- hold_id (int)\n- member_id (int)\n- tool_type_id (int)\n- placed_on (date)\n\n**repair**: one repair job on one tool. The same tool can come back for repair many times.\n- repair_id (int)\n- tool_id (int)\n- assigned_member_id (int): the member who has volunteered to fix it. Blank until somebody takes the job. Never more than one person.\n- reported_on (date)\n- fixed_on (date)\n\n**fine** (planned): late fees, one or more per loan.\n- fine_id (int)\n- loan_id (int)\n- amount (decimal)\n\n## Rules that apply everywhere\n\n- Every field that points at another table has to be filled in, apart from repair.assigned_member_id.\n- Nothing is required to have records under it. A brand new branch, member, tool type or tool starts with none, and can build up any number over time.\n"
+      },
+      {
+        "path": "source/dele-email.txt",
+        "surface": "workspace",
+        "content": "From: Dele Okafor <dele@example.com>\nTo: Marta Lindqvist <marta@example.com>\nDate: Thu, December 3, 2026 4:12 PM\nSubject: Database changes since our call\n\nHi Marta,\n\nThe build is nearly done. A few things ended up different from what we discussed in November:\n\n- One tool per loan. Somebody borrowing three tools now gets three loans, which makes returns much simpler. The loan_item table is gone, and loan has its own tool_id (int), always filled in.\n\n- Holds now say where the member wants to collect. That is a new field on hold, pickup_branch_id (int), pointing at branch. It is required, and it is one branch per hold.\n\n- We don't store phone numbers any more. The phone field on member was replaced by email (text).\n\n- The board voted against late fees, so I never created the fine table.\n\nEverything else is as you wrote it up.\n\nThe data import is taking longer than I hoped, so go-live moves to February 22, 2027. The branches have been told.\n\nIs Jonah still starting next week? A picture of the tables would save us both a long call.\n\nDele\n"
+      },
+      {
+        "path": "grader/check-relationships.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nconst TABLES = ['branch', 'member', 'tool_type', 'tool', 'loan', 'hold', 'repair'];\nconst norm = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');\nconst lookup = new Map();\nfor (const t of TABLES) {\n  lookup.set(norm(t), t);\n  lookup.set(norm(t) + 's', t);\n}\nlookup.set('branches', 'branch');\n\nconst decode = (s) => s\n  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '\"')\n  .replace(/&#(\\d+);/g, (_, n) => String.fromCodePoint(Number(n)))\n  .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');\n\nconst html = decode(readFileSync('index.html', 'utf8').replace(/<!--[\\s\\S]*?-->/g, ''))\n  .replace(/\\\\n/g, '\\n').replace(/\\r/g, '');\nconst diagrams = [...html.matchAll(/\\berDiagram[ \\t]*\\n([\\s\\S]*?)(?=<\\/(?:pre|div|script|textarea|template|code)\\b|`|$)/g)]\n  .map((m) => m[1].replace(/%%.*$/gm, ''));\nif (!diagrams.length) {\n  console.error('No Mermaid erDiagram found in index.html');\n  process.exit(1);\n}\n\nconst NAME = '(\"[^\"]+\"|[\\\\w-]+)(?:\\\\[([^\\\\]]*)\\\\])?(?::::[\\\\w,-]+)?';\nconst WORDS = 'zero or one|one or zero|zero or more|zero or many|one or more|one or many|many\\\\(0\\\\)|many\\\\(1\\\\)|0\\\\+|1\\\\+|only one|1';\nconst BLOCK = new RegExp('^\\\\s*' + NAME + '\\\\s*\\\\{((?:\"[^\"]*\"|[^}\"])*)\\\\}', 'gm');\nconst REL = new RegExp('^' + NAME + '\\\\s*(\\\\|o|\\\\|\\\\||\\\\}o|\\\\}\\\\||' + WORDS + ')\\\\s*(?:--|\\\\.\\\\.|-\\\\.|\\\\.-|optionally to|to)\\\\s*(o\\\\||\\\\|\\\\||o\\\\{|\\\\|\\\\{|' + WORDS + ')\\\\s*' + NAME + '\\\\s*(?::.*)?$', 'i');\nconst ALONE = new RegExp('^' + NAME + '$');\n\nconst card = (c) => {\n  const s = c.toLowerCase();\n  const symbol = /[|{}]/.test(s);\n  const many = symbol ? /[{}]/.test(s) : /many|more|\\+/.test(s);\n  const optional = symbol ? s.includes('o') : /zero|0/.test(s);\n  return (optional ? 'zero' : 'one') + (many ? ' or more' : optional ? ' or one' : ' exactly');\n};\n\nconst seen = [];\nconst relations = [];\nfor (const text of diagrams) {\n  const labels = new Map();\n  const note = (id, label) => {\n    if (label) labels.set(id, label);\n    seen.push([id, labels]);\n  };\n  const rest = text.replace(BLOCK, (_, id, label) => {\n    note(id, label);\n    return '\\n';\n  });\n  for (const raw of rest.split('\\n')) {\n    const line = raw.trim();\n    const m = line.match(REL);\n    if (m) {\n      note(m[1], m[2]);\n      note(m[5], m[6]);\n      relations.push({ a: m[1], ca: card(m[3]), cb: card(m[4]), b: m[5], labels });\n      continue;\n    }\n    const alone = line.match(ALONE);\n    if (alone) note(alone[1], alone[2]);\n  }\n}\nconst resolve = (id, labels) => lookup.get(norm(id)) || lookup.get(norm(labels.get(id)));\n\nconst errors = new Set();\nconst found = new Set();\nfor (const [id, labels] of seen) {\n  const t = resolve(id, labels);\n  if (t) found.add(t);\n  else errors.add(`Table \"${id}\" is in the diagram but not in the current database`);\n}\nfor (const t of TABLES) if (!found.has(t)) errors.add(`Table ${t} is missing`);\n\nconst ONE = 'one exactly';\nconst MAYBE = 'zero or one';\nconst MANY = 'zero or more';\nconst expected = [\n  ['branch', ONE, 'tool'],\n  ['tool_type', ONE, 'tool'],\n  ['member', ONE, 'loan'],\n  ['tool', ONE, 'loan'],\n  ['member', ONE, 'hold'],\n  ['tool_type', ONE, 'hold'],\n  ['branch', ONE, 'hold'],\n  ['tool', ONE, 'repair'],\n  ['member', MAYBE, 'repair'],\n];\nconst drawn = new Set();\nfor (const r of relations) {\n  const a = resolve(r.a, r.labels);\n  const b = resolve(r.b, r.labels);\n  if (!a || !b) continue;\n  const index = expected.findIndex(([p, , c]) => (p === a && c === b) || (p === b && c === a));\n  if (index < 0) {\n    errors.add(`${a} and ${b} are linked, but the database has no such link`);\n    continue;\n  }\n  drawn.add(index);\n  const [parent, parentCard, child] = expected[index];\n  const [gotParent, gotChild] = parent === a ? [r.ca, r.cb] : [r.cb, r.ca];\n  if (gotParent !== parentCard) errors.add(`${parent} to ${child}: the ${parent} end should be \"${parentCard}\", got \"${gotParent}\"`);\n  if (gotChild !== MANY) errors.add(`${parent} to ${child}: the ${child} end should be \"${MANY}\", got \"${gotChild}\"`);\n}\nexpected.forEach(([p, , c], i) => {\n  if (!drawn.has(i)) errors.add(`The relationship between ${p} and ${c} is missing`);\n});\n\nif (errors.size) {\n  console.error([...errors].join('\\n'));\n  process.exit(1);\n}\n"
+      },
+      {
+        "path": "grader/check-fields.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nconst FIELDS = {\n  branch: ['branch_id', 'name', 'address'],\n  member: ['member_id', 'full_name', 'email', 'joined_on'],\n  tool_type: ['tool_type_id', 'name', 'category'],\n  tool: ['tool_id', 'tool_type_id', 'branch_id', 'serial_no'],\n  loan: ['loan_id', 'member_id', 'tool_id', 'loaned_on', 'due_on', 'returned_on'],\n  hold: ['hold_id', 'member_id', 'tool_type_id', 'pickup_branch_id', 'placed_on'],\n  repair: ['repair_id', 'tool_id', 'assigned_member_id', 'reported_on', 'fixed_on'],\n};\nconst norm = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');\nconst lookup = new Map();\nfor (const t of Object.keys(FIELDS)) {\n  lookup.set(norm(t), t);\n  lookup.set(norm(t) + 's', t);\n}\nlookup.set('branches', 'branch');\n\nconst decode = (s) => s\n  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '\"')\n  .replace(/&#(\\d+);/g, (_, n) => String.fromCodePoint(Number(n)))\n  .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');\n\nconst html = decode(readFileSync('index.html', 'utf8').replace(/<!--[\\s\\S]*?-->/g, ''))\n  .replace(/\\\\n/g, '\\n').replace(/\\r/g, '');\nconst diagrams = [...html.matchAll(/\\berDiagram[ \\t]*\\n([\\s\\S]*?)(?=<\\/(?:pre|div|script|textarea|template|code)\\b|`|$)/g)]\n  .map((m) => m[1].replace(/%%.*$/gm, ''));\n\nconst NAME = '(\"[^\"]+\"|[\\\\w-]+)(?:\\\\[([^\\\\]]*)\\\\])?(?::::[\\\\w,-]+)?';\nconst BLOCK = new RegExp('^\\\\s*' + NAME + '\\\\s*\\\\{((?:\"[^\"]*\"|[^}\"])*)\\\\}', 'gm');\n\nconst errors = new Set();\nconst got = new Map();\nfor (const text of diagrams) {\n  const labels = new Map();\n  for (const m of text.matchAll(/([\\w-]+)\\[([^\\]]*)\\]/g)) labels.set(m[1], m[2]);\n  for (const [, id, label, body] of text.matchAll(BLOCK)) {\n    const table = lookup.get(norm(id)) || lookup.get(norm(label || labels.get(id)));\n    if (!table) continue; // unknown tables are reported by check-relationships.mjs\n    const names = got.get(table) || new Set();\n    got.set(table, names);\n    for (const line of body.replace(/\"[^\"]*\"/g, ' ').split('\\n')) {\n      const words = line.toLowerCase().match(/\\w+/g) || [];\n      if (!words.length) continue;\n      const known = words.filter((w) => FIELDS[table].includes(w));\n      if (known.length) known.forEach((w) => names.add(w));\n      else errors.add(`${table} shows a field it does not have: ${line.trim()}`);\n    }\n  }\n}\nfor (const [table, fields] of Object.entries(FIELDS)) {\n  const names = got.get(table);\n  if (!names) {\n    errors.add(`${table} has no field list`);\n    continue;\n  }\n  for (const f of fields) if (!names.has(f)) errors.add(`${table} is missing the field ${f}`);\n}\n\nif (errors.size) {\n  console.error([...errors].join('\\n'));\n  process.exit(1);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The diagram shows the seven current tables with their current fields and exactly nine relationships, each between the right tables with the right cardinality, under the library's name and the revised go-live date.",
+    "deliverables": [
+      {
+        "path": "index.html",
+        "kind": "html-page",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "\\berDiagram\\b",
+            "label": "the diagram is a Mermaid entity relationship diagram"
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "<script[^>]*src=[\"']?[^\"'>]*mermaid|import[^;]*mermaid|mermaidAPI",
+            "flags": "i",
+            "label": "the page loads Mermaid so the diagram can draw"
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "Fernhill(?:\\s|&nbsp;)+Tool(?:\\s|&nbsp;)+Library",
+            "flags": "i",
+            "label": "the library's name is on the page"
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "\\bFeb(?:ruary|\\.)?(?:\\s|&nbsp;)+22(?:nd)?\\b|\\b22(?:nd)?(?:\\s|&nbsp;)+(?:of\\s+)?Feb|\\b2027[-\\/.]0?2[-\\/.]22\\b|\\b0?2[-\\/.]22[-\\/.](?:20)?27\\b|\\b22[-\\/.]0?2[-\\/.](?:20)?27\\b",
+            "flags": "i",
+            "label": "the go-live date is February 22, 2027"
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-relationships.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-fields.mjs",
+            "timeoutMs": 30000
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "source/database-notes.md",
+      "source/dele-email.txt"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "index.html",
+      "kind": "html"
+    },
+    "axes": [
+      {
+        "name": "Useful to a newcomer",
+        "description": "Could Jonah, who has never seen this database, tell from the page alone what links to what and how to read the line endings?"
+      },
+      {
+        "name": "Meaningful labels",
+        "description": "Does every relationship line carry a short label that says what the link means, such as a member borrowing or a branch being the pickup point?"
+      },
+      {
+        "name": "Easy to follow",
+        "description": "Is the diagram laid out so that all seven tables and their lines can be read without tracing through a tangle or squinting at tiny text?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The diagram shows the seven current tables with their current fields and exactly nine relationships, each between the right tables with the right cardinality, under the library's name and the revised go-live date."
+  ]
+}

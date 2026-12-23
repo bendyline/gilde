@@ -1,0 +1,440 @@
+{
+  "id": "inbox-triage",
+  "name": "Inbox Triage & Reply Drafts",
+  "description": "Triage a batch of incoming emails or messages into priority buckets and draft replies for the ones that need them. Locks the triage rules and bucket taxonomy FIRST (urgent / needs-reply / FYI / archive, plus the criteria for each and a reply policy), then classifies every message deterministically against those rules, then a copywriter drafts on-voice replies only for the messages flagged needs-reply. The rules-before-triage ordering is what stops a small model from inventing ad-hoc categories and gives the reviewer something to grade. Use for inbox zero, support-queue triage, email sorting, message prioritization, and auto-drafting responses.",
+  "entryStepId": "rules-scope",
+  "triggers": [
+    "triage my inbox",
+    "sort these emails",
+    "draft replies",
+    "inbox zero",
+    "prioritize my messages"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "Every message in the supplied inbox is sorted once into Urgent, Needs-reply, FYI or Archive by the owner's own rules, and every message owed an answer has a ready-to-send reply in the owner's voice, built on the owner's actual decisions. Nothing is sent.",
+    "deliverables": [
+      {
+        "id": "triage",
+        "path": "{{workPath}}/triage.md",
+        "artifact": true,
+        "kind": "markdown-doc",
+        "description": "The triage list, one row per original message: its original ID verbatim when it has one, sender, subject, one full bucket name, why it applies, and whether a reply is owed"
+      },
+      {
+        "id": "drafts",
+        "path": "drafts.md",
+        "kind": "markdown-doc",
+        "description": "One reply per message owed an answer, each under a Markdown heading with the original subject or ID, plus a separate list of questions for the owner where an answer is missing. If no replies are owed, a short note under a heading says so"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "triage-written",
+        "kind": "acceptance",
+        "text": "The triage list sorts the messages using the bucket names \"Urgent\", \"Needs-reply\", \"FYI\" and \"Archive\"",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/triage.md",
+            "bytes": 60,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/triage.md",
+            "sniff": "nonempty",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/triage.md",
+            "pattern": "\\burgent|\\bneeds?[\\s_-]*(?:a[\\s_-]+)?reply|\\bfyi\\b|\\barchiv",
+            "flags": "i",
+            "label": "a triage bucket name",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "drafts-written",
+        "kind": "acceptance",
+        "text": "drafts.md holds the replies under Markdown headings (\"## subject or ID\"), or a headed note that no replies are owed",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "drafts.md",
+            "bytes": 12
+          },
+          {
+            "kind": "contains",
+            "file": "drafts.md",
+            "pattern": "(?:^|\\n)#{1,6}\\s+\\S",
+            "flags": "i",
+            "label": "a Markdown heading"
+          }
+        ]
+      },
+      {
+        "id": "every-message-once",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Every original message has exactly one row and one bucket; none is missing, repeated or invented",
+        "judge": {
+          "rubric": "Does every message in the original inbox appear in exactly one triage row with exactly one bucket, with no invented messages?"
+        }
+      },
+      {
+        "id": "replies-match",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Each message marked as owed a reply has exactly one draft, and informational or archived items have none",
+        "judge": {
+          "rubric": "Do the drafts match the triage rows marked as owed a reply one for one, with no draft for an informational or archived item?"
+        }
+      },
+      {
+        "id": "missing-answers",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "An answer the owner has not supplied is listed as a question for the owner, apart from the replies, and never guessed or promised",
+        "judge": {
+          "rubric": "Is every answer missing from the owner's material listed separately as a question for the owner, with none guessed in a reply?"
+        }
+      },
+      {
+        "id": "not-sent",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "No reply is sent; sending is left to the owner",
+        "judge": {
+          "rubric": "Were the replies left as drafts, with nothing sent and no claim that anything was sent?"
+        }
+      },
+      {
+        "id": "right-bucket",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Buckets follow the owner's preferences and each message's real deadline: something due today is kept apart from a routine response, and the reason given fits the message",
+        "judge": {
+          "rubric": "Does each bucket and its reason fit the message and the owner's stated preferences, with same-day deadlines kept apart from routine responses?"
+        }
+      },
+      {
+        "id": "answers-true",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Each reply addresses the right person and answers what they asked with the owner's actual names, availability and decisions: no reversed decision, invented promise, or placeholder for a known fact",
+        "judge": {
+          "rubric": "Does each reply address the right person and answer their question consistently with the owner's notes, with no reversed decision, invented promise or placeholder for a known fact?"
+        }
+      },
+      {
+        "id": "owner-voice",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Replies use the voice and sign-off the owner asked for and can be sent without editing",
+        "judge": {
+          "rubric": "Does each reply use the owner's requested voice and sign-off and read as ready to send as is?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "rules-scope",
+      "name": "Rules scope",
+      "description": "lock the bucket taxonomy + triage rules + reply policy",
+      "prompt": "Read the inbox export and the owner’s accompanying instructions. In {{workPath}}/rules-scope.md record the four buckets (Urgent, Needs-reply, FYI, Archive), how deadlines and the owner’s preferences determine them, which need replies, and the owner’s requested voice and sign-off. Record the paths of the original messages and supporting notes, and any decisions or names the owner has supplied for the replies.\n\nThe deliverable `{{workPath}}/rules-scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "planner",
+      "advanceWhen": {
+        "file": "{{workPath}}/rules-scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/rules-scope.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/rules-scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "rules-scope",
+        "maxAttempts": 3
+      },
+      "next": "triage",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      }
+    },
+    {
+      "id": "triage",
+      "name": "Triage",
+      "description": "classify every message against the locked rules",
+      "prompt": "Read {{workPath}}/rules-scope.md and the original messages. Write one row per original message to {{workPath}}/triage.md. Carry its original ID verbatim when present, sender and subject, one full bucket name, why it applies, and whether a reply is owed. Distinguish a deadline today from a routine response. Check every source message has exactly one row.\n\nBefore working, open the artifact input `{{workPath}}/rules-scope.md` with `read_artifact`; do not look for it in the workspace.\n\nThe deliverable `{{workPath}}/triage.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "developer",
+      "consumes": [
+        {
+          "file": "{{workPath}}/rules-scope.md",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/triage.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/triage.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/triage.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "triage",
+        "maxAttempts": 3
+      },
+      "next": "draft",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "draft",
+      "name": "Draft replies",
+      "description": "write on-voice replies for the flagged messages",
+      "prompt": "Open {{workPath}}/triage.md and {{workPath}}/rules-scope.md with `read_artifact`. Read the original messages AND the owner’s instructions from the workspace. For each row marked for reply, write one ready-to-send reply with the original subject or ID as its heading. Answer the sender’s actual question with the owner’s names, availability and decisions. If an answer is genuinely missing, list a question for the owner separately. Leave informational or archived items out of the replies. Use `write_file` to save the complete set to `drafts.md` in the project workspace. If no replies are owed, save a short note there saying so. Leave sending to the owner.",
+      "suggestedRole": "copywriter",
+      "consumes": [
+        {
+          "file": "{{workPath}}/rules-scope.md",
+          "artifact": true
+        },
+        {
+          "file": "{{workPath}}/triage.md",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "drafts.md",
+        "minBytes": 1,
+        "sniff": "nonempty"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "drafts.md",
+            "bytes": 12
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkContains",
+            "scope": "standard",
+            "inputs": {
+              "file": "drafts.md",
+              "pattern": "(?:^|\\n)#{1,3}\\s+\\S",
+              "flags": "i"
+            }
+          }
+        ],
+        "onReject": "draft",
+        "maxAttempts": 4
+      },
+      "next": "evaluate",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace"
+      }
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Open {{workPath}}/triage.md, {{workPath}}/rules-scope.md, the original messages, the owner’s notes and drafts.md. Match each message by its original ID when supplied and by sender/subject otherwise. Check there is exactly one classification per message. Check each owed reply against the named recipient, the question asked and the owner’s actual decision. Flag a missing draft, placeholder for a known fact, reversed decision, invented promise or reply to an informational item. Return each correction with its message identifier.\n\nThen write your verdict to the artifact `{{task.dir}}/verdict.md` with `write_artifact`: one line per acceptance criterion, each marked **PASS** or **FAIL**, and for every FAIL the specific gap to fix. Then call `advance_task_step({ ref, stepId: \"evaluate\" })` with no target.\n\nThe runtime routes on what you wrote: every criterion PASS → finish; any FAIL → back to `draft`, where the builder fixes exactly the gaps you named. Mark PASS only for a criterion you actually checked. The build phase's completion gate already blocked a grossly incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "consumes": [
+        {
+          "file": "drafts.md"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{task.dir}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bPASS\\b",
+            "label": "verdict lists passing criteria",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bFAIL\\b",
+            "label": "no criterion marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "draft",
+        "maxAttempts": 3
+      },
+      "next": "finish",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "terminal": true,
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      }
+    }
+  ],
+  "version": "1.0.8",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

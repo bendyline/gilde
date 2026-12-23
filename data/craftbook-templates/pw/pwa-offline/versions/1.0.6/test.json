@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Orchard weigh-out app that works offline",
+  "objective": "The app charges the right amount for every fruit, container and member case after Dana's changes, leaves quince unpriced, and really opens with no network after one visit.",
+  "tags": [
+    "html-page"
+  ],
+  "prompt": "I need a little app our volunteers can add to their phones and use at the lower orchard stand, where there's no signal at all. They pick the fruit, type in what the scale says, pick the container, tick whether it's a member, and it shows what to charge. My notes, the price list and Dana's email with this season's changes are in the notes folder, so please go by those.",
+  "setup": {
+    "projectName": "Orchard weigh-out app that works offline",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "notes/app-notes.md",
+        "surface": "workspace",
+        "content": "# Weigh-out app, my notes\n\nPriya, August 30\n\nVolunteers open it once up at the barn on the wifi, add it to their home screen, then walk down to the stand. From there on it has to open and work with no signal.\n\n- Full name: Harrow Hill Weigh-Out. Just \"Weigh-Out\" under the icon.\n- Colors: our sign green, #3c7a4b, for the top bar and the theme color. Cream, #fbf6ea, for the background.\n- Icon: we have no art. A simple apple on the green is fine.\n- One weighing at a time. No basket, no logins, no saved sales.\n- Show somewhere whether the phone is online or offline, so people stop asking me if it's broken.\n\n## Working out the price\n\nPrices are per pound, in prices.csv. Take the container off the scale weight first:\n\n| Container | Code | Weighs |\n| --- | --- | --- |\n| Their own bag | bag | nothing, ignore it |\n| Our tote | tote | 0.3 lb |\n| Our crate | crate | 2.1 lb |\n\nMembers get 10% off. Round the final amount to the cent.\n\nPlease keep the math in its own file next to the page, price.js, as a function called weighOut(code, scaleWeight, container, member). I want to use the same file for the barn's receipt sheet later, so the page should load it too and not have a second set of prices. The fruit codes are the ones in prices.csv, and member is true or false. It gives back dollars as a number, so weighOut('gala', 10.3, 'tote', false) is 22. It gives back null when there is no price to give: fruit we aren't selling, fruit with no price yet, or a scale weight that isn't more than the container.\n"
+      },
+      {
+        "path": "notes/prices.csv",
+        "surface": "workspace",
+        "content": "code,fruit,price_per_lb\ngala,Gala apples,2.20\ngolden-delicious,Golden Delicious apples,1.95\ngoldrush,GoldRush apples,2.60\nbosc,Bosc pears,2.75\nasian-pear,Asian pears,3.10\nconcord,Concord grapes,3.40\nquince,Quince,\n"
+      },
+      {
+        "path": "notes/email-from-dana.txt",
+        "surface": "workspace",
+        "content": "From: Dana Whitlock <dana@harrowhill.example.com>\nTo: Priya Raman <priya@harrowhill.example.com>\nDate: Fri, 18 Sep 2026 07:42\nSubject: Re: weigh-out app, prices\n\nMorning Priya,\n\nLooked over your notes and the price list. A few changes before the app gets made:\n\n- GoldRush goes up to $2.85 a pound. That's GoldRush only. Golden Delicious stays where it is, people mixed those two up all last year.\n- Concord grapes are finished, the birds got the rest. Take them off, I don't want anyone able to pick them.\n- Asian pears are the Okafors' fruit and we only sell them on their behalf, so no member discount on those. Everything else, members get the 10% as usual.\n- Quince will be ready next week but Ines hasn't settled a price. Keep it in the list, and where the price would be put \"Ask at the barn\". Please don't let the app come up with a number.\n- The green in your notes is from the old sign. The new sign is #2f5d3a. Cream is still right.\n\nThe containers are right, I weighed them again yesterday.\n\nDana\n"
+      },
+      {
+        "path": "grade/price.mjs",
+        "surface": "harness",
+        "content": "import fs from 'node:fs';\nimport vm from 'node:vm';\nconst fail = (m) => { console.error(m); process.exit(1); };\nif (!fs.existsSync('price.js')) fail('price.js is missing next to index.html');\nconst src = fs.readFileSync('price.js', 'utf8');\nlet weighOut;\ntry {\n  if (/^\\s*export\\s/m.test(src)) {\n    const mod = await import('data:text/javascript,' + encodeURIComponent(src));\n    weighOut = mod.weighOut ?? mod.default?.weighOut ?? mod.default;\n  } else {\n    const ctx = { module: { exports: {} }, console: { log() {}, warn() {}, error() {} } };\n    ctx.exports = ctx.module.exports;\n    ctx.window = ctx.self = ctx;\n    vm.createContext(ctx);\n    vm.runInContext(src, ctx);\n    weighOut = vm.runInContext('typeof weighOut === \"function\" ? weighOut : module.exports.weighOut || module.exports', ctx);\n  }\n} catch (e) { fail('price.js does not run: ' + e.message); }\nif (typeof weighOut !== 'function') fail('price.js does not provide weighOut');\nconst cases = [\n  ['gala', 10.3, 'tote', false, 22],\n  ['gala', 7.7, 'tote', true, 14.65],\n  ['goldrush', 12.1, 'crate', false, 28.5],\n  ['goldrush', 12.1, 'crate', true, 25.65],\n  ['golden-delicious', 8.3, 'tote', true, 14.04],\n  ['bosc', 6.4, 'bag', false, 17.6],\n  ['asian-pear', 22.1, 'crate', false, 62],\n  ['asian-pear', 22.1, 'crate', true, 62],\n  ['quince', 5, 'bag', false, null],\n  ['concord', 5, 'bag', false, null],\n  ['gala', 2.1, 'crate', false, null],\n  ['gala', 1.5, 'crate', false, null],\n];\nfor (const [code, lb, box, member, want] of cases) {\n  let got;\n  const call = `weighOut('${code}', ${lb}, '${box}', ${member})`;\n  try { got = weighOut(code, lb, box, member); } catch (e) { fail(`${call} threw: ${e.message}`); }\n  const ok = want === null ? got == null : typeof got === 'number' && Math.abs(got - want) < 0.001;\n  if (!ok) fail(`${call} gave ${got}, expected ${want}`);\n}\n"
+      },
+      {
+        "path": "grade/offline.mjs",
+        "surface": "harness",
+        "content": "// Runs sw.js against a pretend browser: install online, then go offline.\nimport fs from 'node:fs';\nimport path from 'node:path';\nimport vm from 'node:vm';\nprocess.on('unhandledRejection', () => {});\nconst BASE = 'https://app.example.com/';\nconst fail = (m) => { console.error(m); process.exit(1); };\nconst hrefOf = (x, base = BASE) => {\n  const u = new URL(typeof x === 'string' ? x : x.url ?? String(x), base);\n  u.hash = '';\n  return u.href;\n};\nconst disk = (href) => {\n  const u = new URL(href);\n  if (!href.startsWith(BASE)) return null;\n  const p = path.join(process.cwd(), decodeURIComponent(u.pathname), u.pathname.endsWith('/') ? 'index.html' : '');\n  return fs.existsSync(p) && fs.statSync(p).isFile() ? p : null;\n};\nlet net = 'online';\nconst fetchMock = async (x) => {\n  if (net === 'offline') throw new TypeError('Failed to fetch');\n  if (net === 'marked') return new Response('FROM NETWORK');\n  const href = hrefOf(x);\n  if (!href.startsWith(BASE)) return new Response('');\n  const f = disk(href);\n  return f ? new Response(fs.readFileSync(f)) : new Response('missing', { status: 404 });\n};\nclass Req {\n  constructor(x, o = {}) {\n    this.url = hrefOf(x);\n    this.method = o.method ?? 'GET';\n    this.mode = o.mode ?? 'cors';\n    this.destination = o.destination ?? '';\n    this.headers = new Headers(o.headers);\n  }\n  clone() { return this; }\n}\nconst bare = (h) => h.split('?')[0];\nclass MockCache {\n  m = new Map();\n  async put(k, r) { this.m.set(hrefOf(k), r); }\n  async add(k) { return this.addAll([k]); }\n  async addAll(ks) {\n    const got = await Promise.all([...ks].map(async (k) => {\n      const r = await fetchMock(k);\n      if (!r.ok) throw new TypeError('no such file: ' + hrefOf(k));\n      return [k, r];\n    }));\n    for (const [k, r] of got) await this.put(k, r);\n  }\n  async match(k, o) {\n    const want = hrefOf(k);\n    for (const [h, r] of this.m) if (h === want || (o?.ignoreSearch && bare(h) === bare(want))) return r.clone();\n  }\n  async keys() { return [...this.m.keys()].map((h) => new Req(h)); }\n  async delete(k) { return this.m.delete(hrefOf(k)); }\n}\nconst store = new Map();\nconst caches = {\n  async open(n) { if (!store.has(n)) store.set(n, new MockCache()); return store.get(n); },\n  async match(k, o) { for (const c of store.values()) { const r = await c.match(k, o); if (r) return r; } },\n  async has(n) { return store.has(n); },\n  async keys() { return [...store.keys()]; },\n  async delete(n) { return store.delete(n); },\n};\n\ntry {\n  // What the page needs.\n  const html = fs.readFileSync('index.html', 'utf8').replace(/<!--[\\s\\S]*?-->/g, '');\n  const markup = html.replace(/(<script\\b[^>]*>)[\\s\\S]*?<\\/script>/gi, '$1');\n  const tags = (n) => markup.match(new RegExp(`<${n}\\\\b[^>]*>`, 'gi')) ?? [];\n  const attr = (t, n) => t.match(new RegExp(`\\\\s${n}\\\\s*=\\\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\\\s>]+))`, 'i'))?.slice(1).find((v) => v !== undefined) ?? '';\n  const shell = new Set();\n  const need = (ref, base) => { if (ref) { const h = hrefOf(ref, base); if (h.startsWith(BASE)) shell.add(h); } };\n  const links = tags('link');\n  for (const t of [...tags('script'), ...tags('img')]) need(attr(t, 'src'));\n  for (const t of links) if (/stylesheet|icon/i.test(attr(t, 'rel'))) need(attr(t, 'href'));\n  const imports = (code, base) => { for (const m of code.matchAll(/(?:from|import)\\s*\\(?\\s*['\"](\\.[^'\"]+)['\"]/g)) need(m[1], base); };\n  imports(html, BASE);\n  let code = html;\n  for (const h of shell) {\n    const f = disk(h);\n    if (!f) fail('index.html needs a file that does not exist: ' + h);\n    if (/\\.m?js$/.test(f)) { const js = fs.readFileSync(f, 'utf8'); code += '\\n' + js; imports(js, h); }\n  }\n  if (![...shell].some((h) => bare(h) === BASE + 'price.js')) fail('the page does not load price.js');\n  if (!/quince/i.test(code) || !/ask\\s+at\\s+the\\s+barn/i.test(code)) fail('the app does not list quince with \"Ask at the barn\"');\n  if (!/navigator\\.onLine/.test(code) || !/['\"`]offline['\"`]|onoffline/.test(code)) fail('the online/offline indicator is missing or never updates');\n\n  // The manifest.\n  const link = links.find((t) => /manifest/i.test(attr(t, 'rel')));\n  if (!link) fail('index.html links no manifest');\n  const mUrl = hrefOf(attr(link, 'href'));\n  if (!disk(mUrl)) fail('the linked manifest does not exist');\n  const man = JSON.parse(fs.readFileSync(disk(mUrl), 'utf8'));\n  const is = (k, re) => { if (!re.test(String(man[k] ?? ''))) fail(`manifest ${k} is wrong: ${man[k]}`); };\n  is('name', /harrow hill weigh.?out/i);\n  is('short_name', /^\\s*weigh.?out\\s*$/i);\n  is('display', /^standalone$/);\n  is('theme_color', /^#2f5d3a$/i);\n  is('background_color', /^#fbf6ea$/i);\n  is('start_url', /./);\n  const icons = man.icons ?? [];\n  const sizes = icons.map((i) => i.sizes).join(' ');\n  if (!icons.length || !(/\\bany\\b/i.test(sizes) || (/192x192/i.test(sizes) && /512x512/i.test(sizes)))) fail('manifest lacks 192x192 and 512x512 icons');\n  for (const i of icons) need(i.src, mUrl);\n  const start = hrefOf(man.start_url, mUrl);\n  if (!disk(start)) fail('start_url opens nothing: ' + start);\n\n  // The service worker.\n  const on = {};\n  const quiet = () => {};\n  const sw = {\n    addEventListener: (t, f) => { (on[t] ??= []).push(f); },\n    skipWaiting: async () => {},\n    clients: { claim: async () => {}, matchAll: async () => [] },\n    registration: { scope: BASE, navigationPreload: { enable: async () => {}, disable: async () => {} } },\n    location: new URL(BASE + 'sw.js'), origin: new URL(BASE).origin,\n    caches, fetch: fetchMock, Request: Req, Response, Headers, URL, URLSearchParams, setTimeout, clearTimeout,\n    console: { log: quiet, info: quiet, warn: quiet, error: quiet, debug: quiet },\n    importScripts: (...us) => us.forEach((u) => vm.runInContext(fs.readFileSync(disk(hrefOf(u)), 'utf8'), sw)),\n  };\n  sw.self = sw;\n  vm.createContext(sw);\n  vm.runInContext(fs.readFileSync('sw.js', 'utf8'), sw);\n  for (const type of ['install', 'activate']) {\n    const waits = [];\n    try {\n      for (const f of on[type] ?? []) f({ waitUntil: (p) => waits.push(p) });\n      while (waits.length) await waits.shift();\n    } catch (e) { fail(`the service worker fails to ${type}: ${e.message}`); }\n  }\n  const ask = async (href, nav) => {\n    const request = new Req(href, nav ? { mode: 'navigate', destination: 'document', headers: { accept: 'text/html' } } : { mode: 'no-cors' });\n    let answer;\n    let handled = false;\n    try {\n      for (const f of on.fetch ?? []) f({\n        request, preloadResponse: Promise.resolve(undefined),\n        waitUntil: (p) => { Promise.resolve(p).catch(quiet); },\n        respondWith: (p) => { handled = true; answer = p; },\n      });\n      const r = await (handled ? answer : fetchMock(request));\n      return r ? Buffer.from(await r.arrayBuffer()) : null;\n    } catch { return null; }\n  };\n  net = 'offline';\n  for (const h of new Set([start, ...shell])) {\n    if (!disk(h)) fail('a needed file does not exist: ' + h);\n    const got = await ask(h, h === start);\n    if (!got || !got.equals(fs.readFileSync(disk(h)))) fail('not available offline: ' + h);\n  }\n  net = 'marked';\n  const price = [...shell].find((h) => bare(h) === BASE + 'price.js');\n  if (String(await ask(price)) === 'FROM NETWORK') fail('shell files are not served from the cache first');\n  if (String(await ask(BASE + 'not-in-the-shell.txt')) !== 'FROM NETWORK') fail('uncached requests do not fall back to the network');\n} catch (e) { fail('the app could not be checked: ' + e.message); }\nprocess.exit(0);\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The app charges the right amount for every fruit, container and member case after Dana's changes, leaves quince unpriced, and really opens with no network after one visit.",
+    "deliverables": [
+      {
+        "path": "index.html",
+        "kind": "html-page",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "Harrow\\s+Hill\\s+Weigh",
+            "flags": "i",
+            "label": "the page carries the app's name, Harrow Hill Weigh-Out"
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "<meta\\b[^>]*#2f5d3a",
+            "flags": "i",
+            "label": "the theme color is the new sign's green"
+          },
+          {
+            "kind": "notContains",
+            "file": "index.html",
+            "pattern": "<option\\b[^>]*>[^<]*Concord",
+            "flags": "i",
+            "label": "Concord grapes cannot be picked"
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grade/price.mjs",
+            "timeoutMs": 30000
+          }
+        ]
+      },
+      {
+        "path": "sw.js",
+        "kind": "code-module",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grade/offline.mjs",
+            "timeoutMs": 30000
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "notes/app-notes.md",
+      "notes/prices.csv",
+      "notes/email-from-dana.txt"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "index.html",
+      "kind": "html"
+    },
+    "axes": [
+      {
+        "name": "Quick at the stand",
+        "description": "Can a volunteer pick the fruit, weight, container and member status and read the charge on one phone screen, with large, clearly labeled controls?"
+      },
+      {
+        "name": "Clear when there is no price",
+        "description": "When quince is picked, or the weight is not more than the container, does the page say plainly what to do instead of showing a blank, NaN or $0.00?"
+      },
+      {
+        "name": "Connection status",
+        "description": "Does the page visibly say online or offline in words, in a way that reassures the volunteer the app still works offline?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The app charges the right amount for every fruit, container and member case after Dana's changes, leaves quince unpriced, and really opens with no network after one visit."
+  ]
+}

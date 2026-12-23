@@ -7,7 +7,12 @@ import {
   examplesFor,
   holdUnreviewedChecks,
 } from '../draft-contract.mjs';
-import { contractBookProblems, lintContract } from '../lib/contract-lint.mjs';
+import {
+  contractBookProblems,
+  droppedBookChecks,
+  lintContract,
+  outcomeProblems,
+} from '../lib/contract-lint.mjs';
 
 const book = {
   id: 'memo',
@@ -108,18 +113,94 @@ test('an unreviewed draft enforces only structure and citation checks', () => {
   assert.equal(full.criteria[0].checks.length, 2);
 });
 
-test('an unreviewed draft does not enforce citation checks on a page', () => {
+test('an unreviewed draft shows a citation-only criterion without enforcing it', () => {
   const full = structuredClone(contract);
-  full.criteria.push({
+  const grounded = {
     id: 'grounded',
     kind: 'quality',
     text: 'Its facts appear in its sources',
+    checks: [{ kind: 'claimsGrounded', file: '{{workPath}}/memo.md', artifact: true }],
+  };
+  full.criteria.push(grounded, { ...grounded, id: 'held', enforce: 'gate' });
+  const [, , shown, held] = holdUnreviewedChecks(full).criteria;
+  assert.equal(shown.enforce, 'advisory');
+  assert.equal(shown.checks.length, 1);
+  assert.equal(held.enforce, 'gate');
+});
+
+test('an unreviewed draft drops a citation check that would read a page as prose', () => {
+  const full = structuredClone(contract);
+  full.criteria[0].checks.push(
+    { kind: 'claimsGrounded', file: 'digest.html' },
+    { kind: 'claimsGrounded', file: '{{sourceOutputPath}}' },
+  );
+  const files = holdUnreviewedChecks(full).criteria[0].checks.map((c) => c.file);
+  assert.deepEqual(files, ['{{workPath}}/memo.md', '{{sourceOutputPath}}']);
+});
+
+test('flags a placeholder path and a contract too long to send every turn', () => {
+  const bad = structuredClone(contract);
+  bad.deliverables[0].path = 'posts/<slug>/memo.md';
+  bad.criteria[1].text = 'It reads clearly. '.repeat(250);
+  const problems = draftProblems(bad, book).join('\n');
+  assert.match(problems, /placeholder in its path/);
+  assert.match(problems, /cut them to \d+/);
+});
+
+const gatedBook = {
+  ...book,
+  steps: [
+    {
+      id: 'outline',
+      prompt: 'Write {{workPath}}/outline.md.',
+      gate: { checks: [{ kind: 'minBytes', file: '{{workPath}}/outline.md', bytes: 300, artifact: true }] },
+    },
+    {
+      id: 'write',
+      prompt: 'Write {{workPath}}/memo.md with write_artifact.',
+      gate: {
+        checks: [
+          { kind: 'minBytes', file: '{{workPath}}/memo.md', bytes: 400, artifact: true },
+          { kind: 'contains', file: '{{workPath}}/memo.md', pattern: 'owner', label: 'an owner', artifact: true },
+        ],
+      },
+    },
+  ],
+};
+
+test("flags a book's own check on a deliverable the contract leaves out, but not one on a process file", () => {
+  const problems = droppedBookChecks(contract, gatedBook);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /"pattern":"owner"/);
+});
+
+test("a book's own check may be carried with a wider pattern under its label, and stays enforced", () => {
+  const full = structuredClone(contract);
+  full.criteria.push({
+    id: 'owner',
+    kind: 'acceptance',
+    text: 'It names an "owner"',
     checks: [
-      { kind: 'claimsGrounded', file: 'digest.html' },
-      { kind: 'claimsGrounded', file: '{{workPath}}/memo.md', artifact: true },
-      { kind: 'claimsGrounded', file: '{{sourceOutputPath}}' },
+      { kind: 'contains', file: '{{workPath}}/memo.md', pattern: 'owner|lead', label: 'an owner', artifact: true },
     ],
   });
-  const files = holdUnreviewedChecks(full).criteria[2].checks.map((c) => c.file);
-  assert.deepEqual(files, ['{{workPath}}/memo.md', '{{sourceOutputPath}}']);
+  assert.deepEqual(droppedBookChecks(full, gatedBook), []);
+  assert.equal(holdUnreviewedChecks(full, gatedBook).criteria[2].enforce, undefined);
+  assert.equal(holdUnreviewedChecks(full, book).criteria[2].enforce, 'advisory');
+});
+
+test("a whole-project deliverable does not take in the artifacts drawer's working notes", () => {
+  const project = structuredClone(contract);
+  project.deliverables = [{ id: 'fix', path: './', kind: 'code-with-tests', description: 'The fix' }];
+  assert.deepEqual(droppedBookChecks(project, gatedBook), []);
+});
+
+test('a book needs a contract and a test that reads the work', () => {
+  const graded = { success: { deliverables: [{ path: 'memo.md', checks: [{ kind: 'contains' }] }] } };
+  assert.deepEqual(outcomeProblems({ ...book, contract }, graded), []);
+  assert.match(outcomeProblems(book, graded)[0], /no contract/);
+  const hollow = { success: { deliverables: [{ path: 'memo.md', minBytes: 400 }] } };
+  assert.match(outcomeProblems({ ...book, contract }, hollow)[0], /only looks for files/);
+  const notes = { success: { taskNotes: { checks: [{ kind: 'contains' }] } } };
+  assert.deepEqual(outcomeProblems({ ...book, contract }, notes), []);
 });

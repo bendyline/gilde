@@ -1,0 +1,136 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Search metadata for the Pinehook Paddle site",
+  "objective": "Exactly the four live pages get accurate, length-checked metadata that uses the new prices, the worked-out $107 package total, the current business name and Lake Orrin for the tour, with no price for winter storage.",
+  "tags": [
+    "html-page"
+  ],
+  "prompt": "We're relaunching the Pinehook Paddle website and I need the SEO metadata for our pages in one seo-meta.json that I can load straight into the CMS. The page copy is in source/page-content.md, the keywords we picked are in source/keywords.csv, and Dana's email with the latest changes is in source/dana-email.md.",
+  "setup": {
+    "projectName": "Search metadata for the Pinehook Paddle site",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "source/page-content.md",
+        "surface": "workspace",
+        "content": "# Pinehook Paddle Co. - website copy\n\nLast edited October 2025\n\n## Kayak rentals\n\nRent a kayak from our shop on Mill Street in Orrin Falls and paddle the Orrin River at your own pace. A half day is four hours. Paddles and life jackets are included with every boat. Open May through October.\n\n- Single kayak, half day: $24\n- Tandem kayak, half day: $42\n\n## Sunset tour\n\nTwo hours on the water with a guide as the sun goes down. We launch from Cedar Landing on Lake Orrin, a 20-minute drive from the shop. Your kayak and life jacket are included, and beginners are welcome. Thursday to Sunday, June through September.\n\n- $55 per person\n\n## Family package\n\nAn easy day out for two adults and two children: two tandem kayaks for a half day and a packed picnic hamper to take along.\n\n- Two tandems, half day: $84\n- Picnic hamper: $15\n- Package price: $99\n\n## Winter storage\n\nLeave your kayak with us from November 1 to April 15. Boats are kept indoors at the Orrin Falls shop on padded racks, and we rinse the hull before you collect it in spring.\n\n- Last winter: $120 per boat\n- This winter: to be confirmed\n\n## Gift cards\n\nGive someone a day on the water. Gift cards start at $25, can be used for rentals or tours, and never expire.\n"
+      },
+      {
+        "path": "source/keywords.csv",
+        "surface": "workspace",
+        "content": "page_id,page_name,primary_keyword,search_intent\nrentals,Kayak rentals,kayak rental Orrin Falls,ready to book nearby\nsunset-tour,Sunset tour,sunset kayak tour,comparing things to do\nfamily-package,Family package,family kayak package,planning a family day out\nwinter-storage,Winter storage,kayak winter storage,looking for a local service\ngift-cards,Gift cards,kayak gift card,buying a present\n"
+      },
+      {
+        "path": "source/dana-email.md",
+        "surface": "workspace",
+        "content": "From: Dana Whitlow <dana@example.com>\nTo: Rafi Okoro <rafi@example.com>\nDate: Monday, March 9, 2026\nSubject: Re: Website copy before you load it\n\nHi Rafi,\n\nThe copy you have is from last fall, and a few things have moved on since then.\n\n- Half-day rentals went up on March 1. A single is now $28 and a tandem is $46.\n- The family package is still two tandems for a half day plus the hamper, at exactly what those cost separately. The hamper price hasn't changed, but the package total in the copy is from the old rates.\n- The sunset tour price is the same. People keep turning up at the shop for it, so please make sure the search description says it's on Lake Orrin.\n- I haven't settled this winter's storage price. Leave any price off that page for now and I'll add it once I know.\n- We're retiring the gift card page, so it won't be on the new site.\n- We dropped the \"Co.\" in January. We're just Pinehook Paddle now, and I'd like that at the end of every page title.\n\nWhere a page has a price, put it in the search description. For rentals, use the single kayak as the \"from\" price.\n\nTwo things for the CMS. It matches on the page_id in the keyword sheet, so \"page\" has to be that ID exactly as written. And we don't have any share photos yet, so the Twitter cards should be the plain \"summary\" kind.\n\nThanks!\nDana\n"
+      },
+      {
+        "path": "graders/check-facts.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nconst problems = [];\nconst pages = JSON.parse(readFileSync('seo-meta.json', 'utf8'));\nif (!Array.isArray(pages)) {\n  console.error('seo-meta.json is not an array');\n  process.exit(1);\n}\n\n// price: must be in the meta description. allowed: every dollar amount that is true for the page.\nconst expected = {\n  'rentals': { words: [/kayak/i, /\\brent/i, /orrin\\s+falls/i], price: 28, allowed: [28, 46] },\n  'sunset-tour': { words: [/sunset/i, /kayak/i, /\\btour/i], price: 55, allowed: [55] },\n  'family-package': { words: [/famil/i, /kayak/i, /package/i], price: 107, allowed: [107, 92, 46, 15, 26.75] },\n  'winter-storage': { words: [/kayak/i, /winter/i, /\\bstor/i], price: null, allowed: [] },\n};\n\nfunction amounts(text) {\n  const found = [];\n  const re = /(?:\\$|\\bUSD)\\s*(\\d+(?:,\\d{3})*(?:\\.\\d+)?)|(\\d+(?:\\.\\d+)?)\\s*(?:dollars|USD)\\b/gi;\n  for (const m of text.matchAll(re)) found.push(Number((m[1] || m[2]).replace(/,/g, '')));\n  return found;\n}\n\nfor (const [id, want] of Object.entries(expected)) {\n  const page = pages.find((p) => p && p.page === id);\n  if (!page) {\n    problems.push(`${id}: no object for this page`);\n    continue;\n  }\n  const title = String(page.title ?? '').trim();\n  const desc = String(page.metaDescription ?? '');\n  const all = [title, desc, page.og?.title, page.og?.description, page.twitter?.title, page.twitter?.description]\n    .map((t) => String(t ?? ''));\n\n  if (!/pinehook\\s+paddle$/i.test(title)) problems.push(`${id}: title does not end with Pinehook Paddle`);\n  for (const word of want.words) {\n    if (!word.test(title)) problems.push(`${id}: title is missing keyword part ${word}`);\n    if (!word.test(desc)) problems.push(`${id}: meta description is missing keyword part ${word}`);\n  }\n  if (want.price !== null && !amounts(desc).includes(want.price)) {\n    problems.push(`${id}: meta description does not give the price $${want.price}`);\n  }\n  for (const text of all) {\n    for (const n of amounts(text)) {\n      if (!want.allowed.includes(n)) problems.push(`${id}: $${n} is not a current price for this page`);\n    }\n  }\n  if (id === 'sunset-tour' && !/lake\\s+orrin/i.test(desc)) {\n    problems.push('sunset-tour: meta description does not say Lake Orrin');\n  }\n}\n\nif (problems.length) {\n  console.error(problems.join('\\n'));\n  process.exit(1);\n}\n"
+      },
+      {
+        "path": "graders/check-lengths.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nconst problems = [];\nconst pages = JSON.parse(readFileSync('seo-meta.json', 'utf8'));\nif (!Array.isArray(pages) || pages.length === 0) {\n  console.error('seo-meta.json is not an array of pages');\n  process.exit(1);\n}\n\nfunction check(id, name, text, stated, min, max) {\n  const value = String(text ?? '');\n  const units = value.length;\n  const points = [...value].length;\n  if (points < min || points > max) problems.push(`${id}: ${name} is ${points} characters, not ${min}-${max}`);\n  if (Number(stated) !== units && Number(stated) !== points) {\n    problems.push(`${id}: ${name} count says ${stated} but the text has ${points}`);\n  }\n}\n\nfor (const p of pages) {\n  const id = p?.page ?? '(no page)';\n  check(id, 'title', p?.title, p?.titleChars, 50, 60);\n  check(id, 'metaDescription', p?.metaDescription, p?.descChars, 140, 155);\n  const slug = String(p?.slug ?? '').replace(/^\\/|\\/$/g, '');\n  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) problems.push(`${id}: slug \"${p?.slug}\" is not kebab-case`);\n}\n\nif (problems.length) {\n  console.error(problems.join('\\n'));\n  process.exit(1);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "Exactly the four live pages get accurate, length-checked metadata that uses the new prices, the worked-out $107 package total, the current business name and Lake Orrin for the tour, with no price for winter storage.",
+    "deliverables": [
+      {
+        "path": "seo-meta.json",
+        "kind": "json",
+        "checks": [
+          {
+            "kind": "jsonRowsMatch",
+            "file": "seo-meta.json",
+            "key": "page",
+            "rows": [
+              {
+                "page": "rentals"
+              },
+              {
+                "page": "sunset-tour"
+              },
+              {
+                "page": "family-package"
+              },
+              {
+                "page": "winter-storage"
+              }
+            ]
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "graders/check-facts.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "graders/check-lengths.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "notContains",
+            "file": "seo-meta.json",
+            "pattern": "Pinehook\\s+Paddle\\s+Co\\b",
+            "flags": "i",
+            "label": "the old business name, Pinehook Paddle Co."
+          },
+          {
+            "kind": "notContains",
+            "file": "seo-meta.json",
+            "pattern": "\"card\"\\s*:\\s*\"(?!summary\")",
+            "label": "a Twitter card other than the plain summary kind"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "source/page-content.md",
+      "source/keywords.csv",
+      "source/dana-email.md"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "seo-meta.json",
+      "kind": "json"
+    },
+    "axes": [
+      {
+        "name": "Worth clicking",
+        "description": "Would each title and description make someone searching for that service want to click, without sounding stuffed with keywords?"
+      },
+      {
+        "name": "True to the page",
+        "description": "Is every claim in the titles, descriptions and social text supported by the page copy or Dana's email?"
+      },
+      {
+        "name": "Soft call to action",
+        "description": "Does each meta description end with or include a gentle invitation that suits the page, such as reserving a boat or asking for a rack?"
+      },
+      {
+        "name": "Social text fits",
+        "description": "Do the Open Graph and Twitter titles and descriptions read naturally as shared links and agree with the search text?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "Exactly the four live pages get accurate, length-checked metadata that uses the new prices, the worked-out $107 package total, the current business name and Lake Orrin for the tour, with no price for winter storage."
+  ]
+}

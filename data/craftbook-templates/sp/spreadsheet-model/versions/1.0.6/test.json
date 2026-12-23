@@ -1,0 +1,138 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Market stall season calculator",
+  "objective": "The page starts from the current figures in the notes, computes season profit, monthly profit and payback days correctly for any inputs, and says the insurance cost is still unknown.",
+  "tags": [
+    "data"
+  ],
+  "prompt": "I'm deciding whether our bakery should take a Saturday stall at the Millbrook market next summer. Can you build me a one-page calculator that shows what we'd make over the season, month by month, and how many market days it takes to earn back what we spend up front? My numbers and the market's email are in the notes folder, along with a note from Theo on how the page has to be set up for our tablet. I want to change any number and see the answer move.",
+  "setup": {
+    "projectName": "Market stall season calculator",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "notes/stall-numbers.md",
+        "surface": "workspace",
+        "content": "# Saturday stall - my numbers\n\n## October, first pass\n- Sourdough at $8.00 a loaf\n- Ingredients $2.60 a loaf\n- Bake 80 loaves for each market, expect to sell 70. Leftovers go to the food pantry, so we pay for the ingredients in all 80 and get nothing for the last 10.\n- Priya runs the stall, 6 hours each market day at $17 an hour\n- Nearly everyone pays by card, so take the 3% card fee off all sales\n- Stall was $45 a day when I asked last year\n\nTo buy before we start (one time):\n- Tent $380\n- Two folding tables $140 for the pair\n- Sign $100\n- Card reader $49\n\n## December, after talking to people\n- We'll charge $8.50 a loaf at the market.\n- Flour went up. Ingredients are $2.90 a loaf now.\n- Priya goes to $18 an hour in the spring, so use that.\n- The bank is sending us a card reader for free. Take it off the list.\n- Use the fees in Dana's email, not what I wrote in October. We have never sold at Millbrook before.\n- Insurance: we need a one-time policy for the season. I asked the agent for a quote and haven't heard back.\n"
+      },
+      {
+        "path": "notes/market-email.txt",
+        "surface": "workspace",
+        "content": "From: Dana Whitlock <dana@millbrookmarket.example.com>\nTo: Rosa Lindgren <rosa@lindgrenbakery.example.com>\nDate: December 9, 2026\nSubject: 2027 stall fees and dates\n\nHi Rosa,\n\nThanks for your interest in the 2027 season. Saturday fees per market day:\n\n  Produce stall       $40\n  Baked goods stall   $55\n  Hot food stall      $75\n\nThere is also a registration fee, paid once for the season: $90 for returning vendors, $150 for new vendors.\n\nThe calendar is attached (market-dates.csv). It lists our Wednesday evening market too, which is a separate program with its own vendors, so you can ignore those rows.\n\nOne correction: the calendar was made before the town confirmed the bike race. There will be no Saturday market on September 18.\n\nBest,\nDana\n"
+      },
+      {
+        "path": "notes/market-dates.csv",
+        "surface": "workspace",
+        "content": "date,market,status\n2027-06-05,Saturday Market,open\n2027-06-12,Saturday Market,open\n2027-06-16,Wednesday Evening Market,open\n2027-06-19,Saturday Market,open\n2027-06-26,Saturday Market,open\n2027-07-03,Saturday Market,closed - holiday weekend\n2027-07-10,Saturday Market,open\n2027-07-14,Wednesday Evening Market,open\n2027-07-17,Saturday Market,open\n2027-07-24,Saturday Market,open\n2027-07-31,Saturday Market,open\n2027-08-07,Saturday Market,open\n2027-08-14,Saturday Market,open\n2027-08-18,Wednesday Evening Market,open\n2027-08-21,Saturday Market,open\n2027-08-28,Saturday Market,open\n2027-09-04,Saturday Market,open\n2027-09-11,Saturday Market,open\n2027-09-15,Wednesday Evening Market,open\n2027-09-18,Saturday Market,open\n2027-09-25,Saturday Market,open\n"
+      },
+      {
+        "path": "notes/theo-page-setup.md",
+        "surface": "workspace",
+        "content": "# Setting up the page for the shop tablet (Theo)\n\nThe tablet's home screen reads the answer straight out of the page, so please keep to these names.\n\n- One file, `index.html`. There's no signal at the market, so don't load scripts from the internet.\n- Every number Rosa can change is an `<input>` written in the HTML itself, with its starting number in the `value` attribute and one of these ids:\n  - `loavesSold`, `loavesBaked` (per market day)\n  - `price`, `ingredientCost` (dollars per loaf)\n  - `cardFeePercent` (type 5 for 5%)\n  - `stallFee` (dollars per market day), `helperHours` (per market day), `helperRate` (dollars per hour)\n  - `marketsJune`, `marketsJuly`, `marketsAugust`, `marketsSeptember` (market days we'd work that month)\n  - `registration`, `equipment`, `insurance` (dollars, one time)\n- If we don't have a number yet, start its box at 0 and say on the page that we're still missing it.\n- The math goes in its own `<script id=\"model\">` as a plain function, `calculate(inputs)`. `inputs` is an object of numbers with the ids above as keys. That script must not touch the page. Use a second script to read the boxes, call `calculate` and show the results.\n- `calculate` returns an object with at least:\n  - `seasonProfit`: dollars for the season after everything, one-time costs included\n  - `monthlyProfit`: a list of four dollar amounts, June to September, before one-time costs\n  - `breakEvenMarkets`: market days needed to earn back the one-time costs, rounded up to a whole day, or `null` if a market day doesn't make money\n- Don't round the dollar amounts inside `calculate`. Round them when you show them.\n"
+      },
+      {
+        "path": "grader/check-defaults.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nconst expected = {\n  loavesSold: 70, loavesBaked: 80, price: 8.5, ingredientCost: 2.9, cardFeePercent: 3,\n  stallFee: 55, helperHours: 6, helperRate: 18,\n  marketsJune: 4, marketsJuly: 4, marketsAugust: 4, marketsSeptember: 3,\n  registration: 150, equipment: 620, insurance: 0,\n};\nconst html = readFileSync('index.html', 'utf8')\n  .replace(/<!--[\\s\\S]*?-->/g, '')\n  .replace(/<script\\b[\\s\\S]*?<\\/script\\s*>/gi, '');\nconst attr = (tag, name) => {\n  const m = tag.match(new RegExp('\\\\s' + name + '\\\\s*=\\\\s*(?:\"([^\"]*)\"|\\'([^\\']*)\\'|([^\\\\s\"\\'>]+))', 'i'));\n  return m ? (m[1] ?? m[2] ?? m[3]) : undefined;\n};\nconst found = {};\nfor (const [tag] of html.matchAll(/<input\\b(?:\"[^\"]*\"|'[^']*'|[^'\">])*>/gi)) {\n  const id = attr(tag, 'id');\n  if (id) found[id] = attr(tag, 'value');\n}\nconst problems = [];\nfor (const [id, want] of Object.entries(expected)) {\n  if (!(id in found)) problems.push(`no <input> with id ${id}`);\n  else if (found[id] === undefined) problems.push(`${id} has no value attribute`);\n  else if (Math.abs(Number(found[id].replace(/[$,%\\s]/g, '')) - want) < 1e-6) continue;\n  else problems.push(`${id} starts at \"${found[id]}\", expected ${want}`);\n}\nif (problems.length) {\n  console.error(problems.join('\\n'));\n  process.exit(1);\n}\n"
+      },
+      {
+        "path": "grader/check-math.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\nimport vm from 'node:vm';\n\nconst fail = (message) => { console.error(message); process.exit(1); };\nconst html = readFileSync('index.html', 'utf8');\nconst scripts = [...html.matchAll(/<script\\b([^>]*)>([\\s\\S]*?)<\\/script\\s*>/gi)];\nconst model = scripts.find((s) => /(?:^|\\s)id\\s*=\\s*[\"']?model[\"']?(?=\\s|$)/i.test(s[1]));\nif (!model) fail('no <script id=\"model\"> in index.html');\nif (!/\\bcalculate\\b/.test(html.replace(model[0], ''))) fail('nothing outside the model script uses calculate');\n\nlet calculate;\ntry {\n  const box = { console };\n  box.window = box;\n  calculate = vm.runInNewContext(model[2].replace(/^\\s*export\\s+(?:default\\s+)?/gm, '') + '\\n;calculate', box, { timeout: 5000 });\n} catch (error) {\n  fail(`the model script does not run by itself: ${error.message}`);\n}\nif (typeof calculate !== 'function') fail('calculate is not a function');\n\nconst base = {\n  loavesSold: 70, loavesBaked: 80, price: 8.5, ingredientCost: 2.9, cardFeePercent: 3,\n  stallFee: 55, helperHours: 6, helperRate: 18,\n  marketsJune: 4, marketsJuly: 4, marketsAugust: 4, marketsSeptember: 3,\n  registration: 150, equipment: 620, insurance: 0,\n};\nconst reference = (i) => {\n  const day = i.loavesSold * i.price * (1 - i.cardFeePercent / 100) - i.loavesBaked * i.ingredientCost - i.stallFee - i.helperHours * i.helperRate;\n  const monthly = [i.marketsJune, i.marketsJuly, i.marketsAugust, i.marketsSeptember].map((n) => n * day);\n  const upFront = i.registration + i.equipment + i.insurance;\n  return { monthly, season: monthly.reduce((a, b) => a + b, 0) - upFront, ratio: day > 0 ? upFront / day : null };\n};\nconst changes = [\n  {}, { price: 10 }, { price: 5 }, { loavesSold: 60 }, { loavesBaked: 100 }, { ingredientCost: 2 },\n  { cardFeePercent: 10 }, { stallFee: 100 }, { helperHours: 8 }, { helperRate: 25 },\n  { marketsJune: 2 }, { marketsJuly: 5 }, { marketsAugust: 0 }, { marketsSeptember: 4 },\n  { registration: 500 }, { equipment: 1000 }, { insurance: 300 },\n];\nconst near = (a, b) => typeof a === 'number' && Math.abs(a - b) <= 0.02;\nfor (const change of changes) {\n  const inputs = { ...base, ...change };\n  const want = reference(inputs);\n  const label = Object.keys(change).length ? `with ${JSON.stringify(change)}` : 'at the starting numbers';\n  let got;\n  try { got = calculate({ ...inputs }); } catch (error) { fail(`calculate threw ${label}: ${error.message}`); }\n  if (!got || typeof got !== 'object') fail(`calculate returned no object ${label}`);\n  if (!near(got.seasonProfit, want.season)) fail(`seasonProfit ${label} is ${got.seasonProfit}, expected ${want.season.toFixed(2)}`);\n  const months = Array.isArray(got.monthlyProfit) ? Array.from(got.monthlyProfit) : [];\n  if (months.length !== 4 || !months.every((m, k) => near(m, want.monthly[k]))) fail(`monthlyProfit ${label} is ${JSON.stringify(got.monthlyProfit)}, expected ${want.monthly.map((m) => m.toFixed(2)).join(', ')}`);\n  if (want.ratio === null) {\n    if (got.breakEvenMarkets !== null) fail(`breakEvenMarkets ${label} is ${got.breakEvenMarkets}, expected null`);\n  } else if (Math.abs(want.ratio - Math.round(want.ratio)) > 1e-6 && got.breakEvenMarkets !== Math.ceil(want.ratio)) {\n    fail(`breakEvenMarkets ${label} is ${got.breakEvenMarkets}, expected ${Math.ceil(want.ratio)}`);\n  }\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The page starts from the current figures in the notes, computes season profit, monthly profit and payback days correctly for any inputs, and says the insurance cost is still unknown.",
+    "deliverables": [
+      {
+        "path": "index.html",
+        "kind": "html-page",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-defaults.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-math.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "insurance[\\s\\S]{0,300}?(?:\\bquot(?:e|ed|ation)\\b|\\bpending\\b|\\b(?:a)?wait(?:ing)?\\b|\\bTB[ADC]\\b|\\bmissing\\b|\\bunknown\\b|\\bnot (?:known|in|included|confirmed|received)\\b|\\bno (?:figure|number|price|amount|cost)\\b|\\bdo(?:n(?:'|’|&rsquo;|&#39;|&apos;)t| not) have\\b|\\bto be confirmed\\b|\\bunconfirmed\\b|\\bto come\\b|\\byet\\b|\\bplaceholder\\b(?!\\s*=))|(?:\\bquot(?:e|ed|ation)\\b|\\bpending\\b|\\b(?:a)?wait(?:ing)?\\b|\\bTB[ADC]\\b|\\bmissing\\b|\\bunknown\\b|\\bnot (?:known|in|included|confirmed|received)\\b|\\bno (?:figure|number|price|amount|cost)\\b|\\bdo(?:n(?:'|’|&rsquo;|&#39;|&apos;)t| not) have\\b|\\bto be confirmed\\b|\\bunconfirmed\\b|\\bto come\\b|\\byet\\b|\\bplaceholder\\b(?!\\s*=))[\\s\\S]{0,300}?insurance",
+            "flags": "i",
+            "label": "says the insurance cost is still missing"
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "addEventListener|\\bon(?:input|change|keyup)\\b",
+            "flags": "i",
+            "label": "recalculates when a number is changed"
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "\\bjune?\\b[\\s\\S]*\\bjuly?\\b[\\s\\S]*\\baug(?:ust)?\\b[\\s\\S]*\\bsep(?:t|tember)?\\b",
+            "flags": "i",
+            "label": "shows June to September by month"
+          },
+          {
+            "kind": "notContains",
+            "file": "index.html",
+            "pattern": "<script\\b[^>]*\\ssrc\\s*=\\s*[\"']?(?:https?:)?//",
+            "flags": "i",
+            "label": "loads no script from the internet"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "notes/stall-numbers.md",
+      "notes/market-email.txt",
+      "notes/market-dates.csv",
+      "notes/theo-page-setup.md"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "index.html",
+      "kind": "html"
+    },
+    "axes": [
+      {
+        "name": "Answer first",
+        "description": "Can Rosa see the season profit and the number of market days to earn back the up-front costs at a glance, without hunting through the tables?"
+      },
+      {
+        "name": "Traceable math",
+        "description": "Does the page show the steps from sales through each cost to profit, so Rosa can see where the money goes?"
+      },
+      {
+        "name": "Plain labels",
+        "description": "Is every box labeled in everyday words with its unit, such as dollars per loaf or hours per market day?"
+      },
+      {
+        "name": "Honest about the gap",
+        "description": "Is it clear beside the result that the profit will drop once the insurance cost is known?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The page starts from the current figures in the notes, computes season profit, monthly profit and payback days correctly for any inputs, and says the insurance cost is still unknown."
+  ]
+}

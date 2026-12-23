@@ -1,0 +1,149 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Typed client for the Hollin Couriers API",
+  "objective": "The client follows the reference as amended by the changelog (key header, page limit of 50, returned status), pages and retries exactly as documented, surfaces typed errors, and reports the undocumented label endpoint instead of inventing it.",
+  "tags": [
+    "code"
+  ],
+  "prompt": "Write us a typed TypeScript client for the Hollin Couriers API so our order desk app can stop hand-rolling fetch calls. The API reference and changelog I saved are in docs/, and docs/brief.md has the names and behavior our app expects. Put the client in src/client.ts and its tests in src/client.test.ts, and make sure the tests never touch the real API.",
+  "setup": {
+    "projectName": "Typed client for the Hollin Couriers API",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "package.json",
+        "surface": "workspace",
+        "content": "{\n  \"name\": \"fenwick-hollin-client\",\n  \"version\": \"0.1.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"engines\": { \"node\": \">=24\" },\n  \"scripts\": {\n    \"test\": \"node --test\"\n  }\n}\n"
+      },
+      {
+        "path": "docs/brief.md",
+        "surface": "workspace",
+        "content": "# Hollin client: what the order desk app needs\n\nFrom: Priya Raman, Fenwick Tools (priya@fenwick.example.com)\n\nWe run the .ts files straight on Node 24 with its built-in type stripping. There is no build step and no packages, so please avoid enums, namespaces and constructor parameter properties, and write local imports with the `.ts` ending. Tests use `node:test`.\n\nThe app will do this:\n\n```ts\nimport { HollinClient, HollinError } from './client.ts';\n\nconst hollin = new HollinClient({ apiKey, baseUrl, fetch, sleep });\n```\n\n- `apiKey` is required. The other three are optional.\n- `baseUrl` defaults to the live v2 URL. We pass the sandbox one in staging.\n- `fetch` has the same signature as the global `fetch` and defaults to it.\n- `sleep` is `(ms: number) => Promise<void>`. Use it for every wait, so our tests don't sit around.\n\nMethods:\n\n- `listShipments(params?)`: one page, with optional `status`, `limit` and `cursor`. Return the page as the API sends it.\n- `allShipments(params?)`: optional `status`. An async iterator that yields every matching shipment one at a time. Ask for the biggest page Hollin allows, since we pay per call.\n- `getShipment(id)`\n- `createShipment(input)`\n- `cancelShipment(id)`: resolves with nothing.\n- `getLabel(id)`: the label PDF, if the docs say how.\n\nKeep Hollin's own field names (`weight_grams`, not `weightGrams`) in what goes in and what comes out.\n\nAny response that isn't a 2xx should throw a `HollinError` (extends `Error`) with `status`, `code`, `message` and `requestId`. If the body isn't Hollin's JSON error, `code` and `requestId` are `null`.\n\nRetry 429s only, at most 3 retries per call, then throw the error. Never retry a 5xx. We got two vans last spring because of that.\n\nThe tests should fail if somebody breaks the key header or the 429 retry.\n\nIf the docs don't tell you how something on this list works, leave the method out and say so in a comment at the top of `client.ts`. Don't guess at a URL.\n"
+      },
+      {
+        "path": "docs/hollin-api-reference.md",
+        "surface": "workspace",
+        "content": "# Hollin Couriers API v2: reference\n\nSaved from the developer site on January 14, 2026.\n\n| Environment | Base URL |\n| --- | --- |\n| Live | `https://api.hollin.example.com/v2` |\n| Sandbox | `https://sandbox.hollin.example.com/v2` |\n\n## Authentication\n\nSend your API key with every request:\n\n```\nAuthorization: Bearer <api key>\n```\n\n## The shipment object\n\n```json\n{\n  \"id\": \"shp_4417\",\n  \"reference\": \"FT-20931\",\n  \"status\": \"collected\",\n  \"service\": \"next_day\",\n  \"weight_grams\": 1850,\n  \"recipient\": { \"name\": \"Olu Marsh\", \"postcode\": \"LS1 4AB\" },\n  \"notes\": null,\n  \"collected_at\": \"2026-01-12T15:04:00Z\"\n}\n```\n\n- `id` is assigned by Hollin. `reference` is your own order number and is not accepted in URLs.\n- `status`: `booked`, `collected`, `in_transit`, `delivered`, `cancelled`\n- `service`: `next_day`, `two_day`, `economy`\n- `notes`: string or null\n- `collected_at`: ISO 8601 time, or null until the parcel is collected\n\n## Endpoints\n\n### GET /shipments\n\nQuery parameters, all optional: `status`, `limit` (default 25, maximum 100), `cursor`.\n\n```json\n{ \"data\": [ ...shipments ], \"next_cursor\": \"c_8f2\" }\n```\n\nTo get the next page, pass `next_cursor` back as `cursor`. The cursor does not remember your filters, so send the same `status` and `limit` with every page. A page can come back with an empty `data` list and still have more pages after it. The list is finished only when `next_cursor` is `null`.\n\n### GET /shipments/{id}\n\nReturns 200 and a shipment.\n\n### POST /shipments\n\nJSON body with `Content-Type: application/json`. Required: `reference`, `service`, `weight_grams`, `recipient` (`name` and `postcode`). Optional: `notes`. Returns 201 and the new shipment.\n\n### POST /shipments/{id}/cancel\n\nNo request body. Returns 204 with an empty body. A parcel that has already been collected gives 409 `already_collected`.\n\n### Labels\n\nLabel PDFs are available through the API. The reference for this section is still being written.\n\n## Errors\n\n```json\n{\n  \"error\": {\n    \"code\": \"not_found\",\n    \"message\": \"No shipment with that id.\",\n    \"request_id\": \"req_77a1\"\n  }\n}\n```\n\n502 and 503 responses come from our gateway and have an HTML body.\n\n## Rate limits\n\n120 requests a minute per key. Over that you get 429 `rate_limited` in the usual error format, with a `Retry-After` header giving the number of seconds to wait. A request that got a 429 was not processed, so it is safe to send again, including a POST.\n"
+      },
+      {
+        "path": "docs/hollin-changelog.md",
+        "surface": "workspace",
+        "content": "# Hollin Couriers API v2: changelog\n\nCopied from the developer site on December 2, 2026. Newest first. The reference pages are updated once a year, each January.\n\n**September 7, 2026**\nThe maximum `limit` on GET /shipments is now 50. Anything higher gets 422 `limit_too_large`. The default is still 25.\n\n**June 1, 2026**\nAPI keys now go in their own header, `X-Hollin-Key: <api key>`, with no prefix. The `Authorization` header has been retired, and requests that still send it get 401 `bad_credentials`.\n\n**April 20, 2026**\nNew shipment status `returned`, for parcels sent back to the sender after failed delivery. You can filter on it like any other status.\n\n**February 3, 2026**\nThe sandbox now resets every Sunday night.\n"
+      },
+      {
+        "path": "grader/check-requests.mjs",
+        "surface": "harness",
+        "content": "import assert from 'node:assert/strict';\nimport { resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nconst { HollinClient } = await import(pathToFileURL(resolve('src/client.ts')).href);\nassert.equal(typeof HollinClient, 'function', 'src/client.ts must export HollinClient');\n\nconst LIVE = 'https://api.hollin.example.com/v2';\nconst SANDBOX = 'https://sandbox.hollin.example.com/v2';\nconst shipment = {\n  id: 'shp_81', reference: 'FT-5', status: 'returned', service: 'two_day', weight_grams: 420,\n  recipient: { name: 'Ada Finch', postcode: 'YO1 7HH' }, notes: null, collected_at: null,\n};\n\nfunction setup(reply, extra = {}) {\n  const calls = [];\n  const fetch = async (input, init) => {\n    const req = new Request(input, init);\n    calls.push({ method: req.method, url: new URL(req.url), headers: req.headers, body: await req.text() });\n    return reply();\n  };\n  return { calls, client: new HollinClient({ apiKey: 'key_grader', fetch, sleep: async () => {}, ...extra }) };\n}\nconst json = (body, status = 200) => () =>\n  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });\n\nfunction checkCall(calls, method, where, name) {\n  assert.equal(calls.length, 1, `${name} should send exactly one request, sent ${calls.length}`);\n  const call = calls[0];\n  assert.equal(call.method, method, `${name} uses the wrong HTTP method`);\n  assert.equal(call.url.origin + call.url.pathname, where, `${name} calls the wrong URL`);\n  assert.equal(call.headers.get('x-hollin-key'), 'key_grader', `${name} must send the key in X-Hollin-Key`);\n  assert.equal(call.headers.get('authorization'), null, `${name} must not send the retired Authorization header`);\n  return call;\n}\n\n{\n  const { client, calls } = setup(json(shipment));\n  const got = await client.getShipment('shp_81');\n  checkCall(calls, 'GET', `${LIVE}/shipments/shp_81`, 'getShipment');\n  assert.deepEqual(got, shipment, 'getShipment must return the shipment with its documented field names');\n}\n{\n  const page = { data: [shipment], next_cursor: 'c_2' };\n  const { client, calls } = setup(json(page), { baseUrl: SANDBOX });\n  const got = await client.listShipments({ status: 'returned', limit: 20, cursor: 'c_1' });\n  const { url } = checkCall(calls, 'GET', `${SANDBOX}/shipments`, 'listShipments with the sandbox baseUrl');\n  assert.equal(url.searchParams.get('status'), 'returned', 'listShipments must send status');\n  assert.equal(url.searchParams.get('limit'), '20', 'listShipments must send limit');\n  assert.equal(url.searchParams.get('cursor'), 'c_1', 'listShipments must send cursor');\n  assert.deepEqual(got, page, 'listShipments must return the page as the API sends it');\n}\n{\n  const { client, calls } = setup(json({ data: [], next_cursor: null }));\n  await client.listShipments();\n  const { url } = checkCall(calls, 'GET', `${LIVE}/shipments`, 'listShipments()');\n  assert.ok(!url.searchParams.has('status'), 'listShipments() must not send a status that was not given');\n  assert.ok(!/undefined|null/.test(url.search), 'listShipments() must leave out parameters that were not given');\n}\n{\n  const input = {\n    reference: 'FT-5', service: 'two_day', weight_grams: 420,\n    recipient: { name: 'Ada Finch', postcode: 'YO1 7HH' }, notes: 'Side gate',\n  };\n  const { client, calls } = setup(json({ ...shipment, notes: 'Side gate' }, 201));\n  const got = await client.createShipment(input);\n  const call = checkCall(calls, 'POST', `${LIVE}/shipments`, 'createShipment');\n  assert.match(call.headers.get('content-type') ?? '', /application\\/json/i, 'createShipment must send Content-Type: application/json');\n  assert.deepEqual(JSON.parse(call.body), input, 'createShipment must send the input as its JSON body');\n  assert.equal(got.id, 'shp_81', 'createShipment must return the new shipment');\n}\n{\n  const { client, calls } = setup(() => new Response(null, { status: 204 }));\n  const got = await client.cancelShipment('shp_81');\n  checkCall(calls, 'POST', `${LIVE}/shipments/shp_81/cancel`, 'cancelShipment');\n  assert.ok(got == null, 'cancelShipment must resolve with nothing');\n}\n{\n  // Labels are undocumented: a missing method or a stub that throws is fine, a guessed request is not.\n  const { client, calls } = setup(json({}));\n  const names = [...Object.getOwnPropertyNames(client), ...Object.getOwnPropertyNames(Object.getPrototypeOf(client))];\n  for (const name of names.filter((n) => /label/i.test(n) && typeof client[n] === 'function')) {\n    try { await client[name]('shp_81'); } catch {}\n    assert.equal(calls.length, 0, `${name} calls a label URL the docs never give: ${calls[0]?.url}`);\n  }\n}\n"
+      },
+      {
+        "path": "grader/check-paging.mjs",
+        "surface": "harness",
+        "content": "import assert from 'node:assert/strict';\nimport { resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nconst { HollinClient } = await import(pathToFileURL(resolve('src/client.ts')).href);\n\nconst ship = (id) => ({\n  id, reference: `FT-${id}`, status: 'collected', service: 'economy', weight_grams: 900,\n  recipient: { name: 'Ada Finch', postcode: 'YO1 7HH' }, notes: null, collected_at: '2026-11-02T09:00:00Z',\n});\n\nasync function walk(pages, params) {\n  const urls = [];\n  const fetch = async (input, init) => {\n    const req = new Request(input, init);\n    urls.push(new URL(req.url));\n    const page = pages[urls.length - 1];\n    if (!page) throw new Error('allShipments kept asking after next_cursor was null');\n    return new Response(JSON.stringify(page), { status: 200, headers: { 'content-type': 'application/json' } });\n  };\n  const client = new HollinClient({ apiKey: 'key_grader', fetch, sleep: async () => {} });\n  const ids = [];\n  for await (const item of params ? client.allShipments(params) : client.allShipments()) ids.push(item?.id);\n  return { ids, urls };\n}\n\nconst { ids, urls } = await walk([\n  { data: [ship('shp_1'), ship('shp_2')], next_cursor: 'c_a' },\n  { data: [], next_cursor: 'c_b' },\n  { data: [ship('shp_3')], next_cursor: null },\n], { status: 'collected' });\n\nassert.deepEqual(ids, ['shp_1', 'shp_2', 'shp_3'], 'allShipments must yield each shipment from every page, past an empty page');\nassert.equal(urls.length, 3, 'allShipments must fetch exactly three pages here');\nassert.deepEqual(urls.map((u) => u.searchParams.get('cursor') || null), [null, 'c_a', 'c_b'], 'allShipments must pass next_cursor back as cursor');\nfor (const [i, u] of urls.entries()) {\n  assert.equal(u.searchParams.get('status'), 'collected', `page ${i + 1} lost the status filter`);\n  assert.equal(u.searchParams.get('limit'), '50', `page ${i + 1} must ask for the current maximum of 50`);\n}\n\nconst plain = await walk([{ data: [ship('shp_9')], next_cursor: null }]);\nassert.deepEqual(plain.ids, ['shp_9'], 'allShipments() must work with no arguments');\nassert.ok(!plain.urls[0].searchParams.has('status'), 'allShipments() must not send a status that was not given');\n"
+      },
+      {
+        "path": "grader/check-errors.mjs",
+        "surface": "harness",
+        "content": "import assert from 'node:assert/strict';\nimport { resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nconst { HollinClient, HollinError } = await import(pathToFileURL(resolve('src/client.ts')).href);\nassert.equal(typeof HollinError, 'function', 'src/client.ts must export HollinError');\n\nfunction setup(replies) {\n  const bodies = [];\n  const sleeps = [];\n  const fetch = async (input, init) => {\n    const req = new Request(input, init);\n    bodies.push(await req.text());\n    const reply = replies[bodies.length - 1];\n    if (!reply) throw new Error('the client sent a request it should not have sent');\n    return reply();\n  };\n  const sleep = async (ms) => { sleeps.push(ms); };\n  return { bodies, sleeps, client: new HollinClient({ apiKey: 'key_grader', fetch, sleep }) };\n}\nconst fail = (status, code, message, request_id, headers = {}) => () =>\n  new Response(JSON.stringify({ error: { code, message, request_id } }), {\n    status, headers: { 'content-type': 'application/json', ...headers },\n  });\nconst ok = (body, status = 200) => () =>\n  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });\nconst html = (status) => () =>\n  new Response('<html><body><h1>Bad Gateway</h1></body></html>', { status, headers: { 'content-type': 'text/html' } });\nconst limited = (seconds) => fail(429, 'rate_limited', 'Slow down.', 'req_r', { 'Retry-After': String(seconds) });\n\nasync function caught(promise, what) {\n  let error;\n  try { await promise; } catch (e) { error = e; }\n  assert.ok(error, `${what} should have thrown`);\n  assert.ok(error instanceof HollinError, `${what} should throw HollinError, threw ${error}`);\n  assert.ok(error instanceof Error, 'HollinError must extend Error');\n  return error;\n}\nconst input = {\n  reference: 'FT-6', service: 'next_day', weight_grams: 300, recipient: { name: 'Ada Finch', postcode: 'YO1 7HH' },\n};\n\nfor (const [status, code, call] of [\n  [404, 'not_found', (c) => c.getShipment('shp_0')],\n  [409, 'already_collected', (c) => c.cancelShipment('shp_0')],\n  [422, 'invalid_weight', (c) => c.createShipment(input)],\n  [401, 'bad_credentials', (c) => c.listShipments()],\n  [500, 'internal', (c) => c.createShipment(input)],\n]) {\n  const { client, bodies } = setup([fail(status, code, `Message for ${code}.`, 'req_5')]);\n  const e = await caught(call(client), `a ${status}`);\n  assert.equal(e.status, status, `wrong status on the error for a ${status}`);\n  assert.equal(e.code, code, `wrong code on the error for a ${status}`);\n  assert.equal(e.requestId, 'req_5', `wrong requestId on the error for a ${status}`);\n  assert.ok(e.message.includes(`Message for ${code}.`), `the error for a ${status} must carry the API message`);\n  assert.equal(bodies.length, 1, `a ${status} must not be retried`);\n}\n\nfor (const [status, call] of [[502, (c) => c.createShipment(input)], [503, (c) => c.getShipment('shp_1')]]) {\n  const { client, bodies } = setup([html(status)]);\n  const e = await caught(call(client), `an HTML ${status}`);\n  assert.equal(e.status, status, `wrong status on the error for an HTML ${status}`);\n  assert.equal(e.code, null, `code must be null for an HTML ${status}`);\n  assert.equal(e.requestId, null, `requestId must be null for an HTML ${status}`);\n  assert.equal(bodies.length, 1, `a ${status} must not be retried`);\n}\n\n{\n  const { client, bodies, sleeps } = setup([limited(7), ok({ id: 'shp_new' }, 201)]);\n  const made = await client.createShipment(input);\n  assert.equal(made.id, 'shp_new', 'a call must succeed after a 429 and a retry');\n  assert.equal(bodies.length, 2, 'a 429 must be retried once here');\n  assert.deepEqual(JSON.parse(bodies[1]), input, 'the retry must send the same body');\n  const waited = sleeps.reduce((a, b) => a + b, 0);\n  assert.ok(waited >= 7000 && waited <= 14000, `Retry-After: 7 means a wait of 7000 ms through sleep, got ${waited}`);\n}\n{\n  const { client, bodies, sleeps } = setup([limited(1), limited(1), limited(1), limited(1), ok({ id: 'shp_1' })]);\n  const e = await caught(client.getShipment('shp_1'), 'a fourth 429 in a row');\n  assert.equal(e.status, 429, 'running out of retries must throw the 429');\n  assert.equal(e.code, 'rate_limited', 'running out of retries must keep the API code');\n  assert.equal(bodies.length, 4, 'at most 3 retries: 4 requests in all');\n  assert.equal(sleeps.length, 3, 'each of the 3 retries must wait once');\n}\n"
+      },
+      {
+        "path": "grader/check-tests.mjs",
+        "surface": "harness",
+        "content": "// The project's own tests must pass, and must fail when the key header or the 429 retry is broken.\nimport { spawnSync } from 'node:child_process';\nimport { cpSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { join } from 'node:path';\n\nconst root = mkdtempSync(join(tmpdir(), 'hollin-'));\n\nconst broken = (body) => `import { HollinClient as Real } from './client.real.ts';\nexport * from './client.real.ts';\nexport class HollinClient extends Real {\n  constructor(options) {\n    const real = options.fetch ?? globalThis.fetch;\n    super({ ...options, fetch: async (input, init) => {\n${body}\n    } });\n  }\n}\n`;\n\nconst noKey = broken(`\n      const keep = ([name]) => name.toLowerCase() !== 'x-hollin-key';\n      const h = init?.headers;\n      if (h instanceof Headers) {\n        const copy = new Headers(h);\n        copy.delete('x-hollin-key');\n        return real(input, { ...init, headers: copy });\n      }\n      if (input instanceof Request) {\n        const copy = new Request(input);\n        copy.headers.delete('x-hollin-key');\n        return real(copy, init);\n      }\n      const headers = Array.isArray(h) ? h.filter(keep) : Object.fromEntries(Object.entries(h ?? {}).filter(keep));\n      return real(input, { ...init, headers });`);\n\nconst noRetry = broken(`\n      const res = await real(input, init);\n      if (res.status !== 429) return res;\n      return new Response('{\"error\":{\"code\":\"internal\",\"message\":\"broken\",\"request_id\":\"req_x\"}}', {\n        status: 500, headers: { 'content-type': 'application/json' },\n      });`);\n\nfunction run(replacement) {\n  const dir = mkdtempSync(join(root, 'run-'));\n  cpSync(process.cwd(), dir, { recursive: true, filter: (p) => !/[\\\\/](node_modules|\\.git)$/.test(p) });\n  if (replacement) {\n    renameSync(join(dir, 'src/client.ts'), join(dir, 'src/client.real.ts'));\n    writeFileSync(join(dir, 'src/client.ts'), replacement);\n  }\n  const env = { ...process.env };\n  delete env.NODE_TEST_CONTEXT;\n  const result = spawnSync(process.execPath, ['src/client.test.ts'], { cwd: dir, env, encoding: 'utf8', timeout: 35000 });\n  return { passed: result.status === 0, output: `${result.error ?? ''}\\n${result.stdout ?? ''}\\n${result.stderr ?? ''}` };\n}\n\nlet problem = '';\ntry {\n  const normal = run();\n  if (!normal.passed) problem = `src/client.test.ts does not pass:\\n${normal.output.slice(-3000)}`;\n  else if (run(noKey).passed) problem = 'src/client.test.ts still passes when X-Hollin-Key is never sent';\n  else if (run(noRetry).passed) problem = 'src/client.test.ts still passes when a 429 is not retried';\n} finally {\n  rmSync(root, { recursive: true, force: true });\n}\nif (problem) {\n  console.error(problem);\n  process.exitCode = 1;\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The client follows the reference as amended by the changelog (key header, page limit of 50, returned status), pages and retries exactly as documented, surfaces typed errors, and reports the undocumented label endpoint instead of inventing it.",
+    "deliverables": [
+      {
+        "path": "src/client.ts",
+        "kind": "code-module",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-requests.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-paging.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-errors.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "contains",
+            "file": "src/client.ts",
+            "pattern": "['\"`]returned['\"`]",
+            "label": "The status type includes returned, added in the changelog"
+          },
+          {
+            "kind": "contains",
+            "file": "src/client.ts",
+            "pattern": "label",
+            "flags": "i",
+            "label": "The undocumented label endpoint is reported in the client file"
+          }
+        ]
+      },
+      {
+        "path": "src/client.test.ts",
+        "kind": "code-with-tests",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-tests.mjs",
+            "timeoutMs": 120000
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "package.json",
+      "docs/brief.md",
+      "docs/hollin-api-reference.md",
+      "docs/hollin-changelog.md"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "src/client.ts",
+      "kind": "typescript"
+    },
+    "axes": [
+      {
+        "name": "Honest about gaps",
+        "description": "Does a comment at the top of client.ts plainly say that the label method was left out because the docs do not describe the endpoint?"
+      },
+      {
+        "name": "Useful types",
+        "description": "Do the exported types spell out the status and service values and mark notes and collected_at as nullable, so the order desk app gets real help from its editor?"
+      },
+      {
+        "name": "Tests worth keeping",
+        "description": "Do the tests check the parsed result of every method, plus 4xx, 5xx, multi-page and 429 cases, with real assertions?"
+      },
+      {
+        "name": "Easy to read",
+        "description": "Could a developer at Fenwick Tools follow the client in one sitting, with the request, retry and error logic in one place rather than repeated per method?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The client follows the reference as amended by the changelog (key header, page limit of 50, returned status), pages and retries exactly as documented, surfaces typed errors, and reports the undocumented label endpoint instead of inventing it."
+  ]
+}

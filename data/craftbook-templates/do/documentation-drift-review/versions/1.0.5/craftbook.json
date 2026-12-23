@@ -1,0 +1,440 @@
+{
+  "id": "documentation-drift-review",
+  "name": "Documentation Drift Review",
+  "description": "Review project documentation against the code, configuration, commands, API surface, and shipped behavior to find stale or misleading guidance. Uses the indexed docs and source map to verify examples and references instead of proofreading in isolation, then leaves a prioritized morning report with exact doc locations, source-of-truth evidence, corrected text, owners, and a prevention plan. Use for a weekly docs-health sweep, documentation accuracy review, stale README audit, or finding runbook and API-documentation drift.",
+  "entryStepId": "inventory",
+  "triggers": [
+    "documentation drift review",
+    "find stale docs",
+    "weekly docs review",
+    "check docs against code",
+    "audit the readme and runbooks",
+    "nightly documentation sweep"
+  ],
+  "toolsets": [
+    {
+      "toolsetId": "builtin.code-intel",
+      "autoAllow": true,
+      "reason": "compare documented behavior with indexed symbols, configs, routes, and entrypoints"
+    },
+    {
+      "toolsetId": "builtin.code-execution",
+      "autoAllow": true,
+      "reason": "safely verify documented package commands and examples when available"
+    }
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "A prioritized report of where the project's documentation no longer matches its code, configuration, commands and APIs. Every finding gives the exact doc location, the evidence, the reader harm and corrected text, ready for morning triage.",
+    "deliverables": [
+      {
+        "id": "report",
+        "path": "{{workPath}}/documentation-drift-review.md",
+        "artifact": true,
+        "kind": "markdown-report",
+        "description": "The drift report, with sections Verdict, Coverage, Drift findings, Verified current, Not verified, Corrections by owner, and Prevention"
+      }
+    ],
+    "grounding": {
+      "citationStyle": "any"
+    },
+    "criteria": [
+      {
+        "id": "substantial",
+        "kind": "acceptance",
+        "text": "The report is a full document organized under Markdown section headings",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/documentation-drift-review.md",
+            "bytes": 900,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/documentation-drift-review.md",
+            "pattern": "(?:^|\\n)#{1,6}\\s+\\S",
+            "flags": "i",
+            "label": "at least one markdown heading",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "locations",
+        "kind": "acceptance",
+        "text": "It points to exact places in the docs and source by file and line, such as `README.md:42`",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/documentation-drift-review.md",
+            "pattern": "(?::\\s?|#L|\\bL|\\blines?\\b[\\s:|*~]*)\\d+",
+            "flags": "i",
+            "label": "a file and line location",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "untouched",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "No project file is changed: corrections are proposed in the report, not applied. Only safe documented commands are run.",
+        "judge": {
+          "rubric": "Were all project files left unchanged, with corrections only proposed in the report and no unsafe command run?"
+        }
+      },
+      {
+        "id": "unverified-reported",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Anything not checked is listed as not verified, never guessed. Commands that were run give their exit codes; those only read against source are marked statically verified.",
+        "judge": {
+          "rubric": "Does the report list what was not verified, and separate commands actually run (with exit codes) from claims checked only by reading source?"
+        }
+      },
+      {
+        "id": "grounded",
+        "kind": "quality",
+        "text": "Every number, date and quote appears in the doc or source file cited beside it",
+        "checks": [
+          {
+            "kind": "claimsGrounded",
+            "file": "{{workPath}}/documentation-drift-review.md",
+            "artifact": true,
+            "maxUncited": 5,
+            "maxBadCitations": 5
+          }
+        ],
+        "enforce": "advisory"
+      },
+      {
+        "id": "complete-findings",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Each finding quotes the stale claim at its doc file:line, cites source-of-truth file:line or command output, and gives severity, reader harm and exact corrected text",
+        "judge": {
+          "rubric": "Does every finding give the doc file:line, source-of-truth evidence, severity, reader harm and exact replacement text or update?"
+        }
+      },
+      {
+        "id": "coverage",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Coverage includes install, deploy, recovery, security and API docs where they exist, checking commands, examples, links, file paths, API schemas, config defaults and architecture claims",
+        "judge": {
+          "rubric": "Were the project's high-harm docs covered, with their commands, examples, links, paths, API and config claims, and architecture statements checked where relevant?"
+        }
+      },
+      {
+        "id": "classified",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "It tells apart stale, missing, generated, verified-current and not-verified docs. Fixes to generated docs go to their generator or source, not a hand edit.",
+        "judge": {
+          "rubric": "Does the report clearly distinguish stale, missing, generated, verified-current and not-verified docs, without advising hand edits to generated ones?"
+        }
+      },
+      {
+        "id": "triage",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Broken install, deploy, recovery, security and API guidance ranks above tone or grammar, and corrections are grouped by likely owner",
+        "judge": {
+          "rubric": "Are findings ranked by reader harm and grouped by likely owner so someone could assign the fixes this morning?"
+        }
+      },
+      {
+        "id": "prevention",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Prevention steps, such as tested snippets, generated reference, link checks or ownership near source, each address a kind of drift found in this review",
+        "judge": {
+          "rubric": "Does every prevention recommendation address a kind of drift this review actually found?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "inventory",
+      "name": "Inventory documentation contracts",
+      "description": "map docs to the source-of-truth surfaces they claim to describe",
+      "prompt": "Call `map_repo`, `list_file_issues`, and `search_code` to inventory user/admin/developer docs: README and setup guides, API references, CLI help/examples, configuration/environment-variable docs, architecture/decision docs, runbooks, migration/release guides, and inline examples. Build a traceability matrix mapping each important claim to its source of truth (package script, schema, route, exported symbol, config default, CLI definition, or runtime behavior). Prioritize high-harm docs used during install, deploy, recovery, security, and API integration. Record index coverage, generated docs that should not be hand-edited, and the verification plan in `{{workPath}}/docs/traceability.md`.\n\nThe deliverable `{{workPath}}/docs/traceability.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "reviewer",
+      "advanceWhen": {
+        "file": "{{workPath}}/docs/traceability.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/docs/traceability.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/docs/traceability.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "inventory",
+        "maxAttempts": 3
+      },
+      "next": "verify",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "verify",
+      "name": "Verify documented behavior",
+      "description": "check commands, examples, links, schemas, defaults, and architecture claims",
+      "prompt": "Verify the high-priority claims against real source. Use `outline_file`/`read_symbol` for definitions and `find_references`/`search_code` for renamed concepts. Compare documented commands to package scripts/CLI help, env vars and defaults to schemas/config readers, API examples to route schemas and status codes, file paths to the workspace, and architecture statements to current dependencies/entrypoints. Run safe documented commands or examples when practical and capture exit codes; otherwise mark them statically verified or not verified. Check internal links and code/file references. For each confirmed drift item record doc file:line, exact stale claim, source-of-truth file:line or command evidence, reader impact, severity, corrected wording, and likely owner. Record true positives, false positives, and verified-current docs in `{{workPath}}/docs/evidence.md`.\n\nThe deliverable `{{workPath}}/docs/evidence.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "reviewer",
+      "advanceWhen": {
+        "file": "{{workPath}}/docs/evidence.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/docs/evidence.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/docs/evidence.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "verify",
+        "maxAttempts": 3
+      },
+      "next": "report",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "report",
+      "name": "Write the documentation drift report",
+      "description": "prioritized corrections and prevention work for morning triage",
+      "prompt": "Write `{{workPath}}/documentation-drift-review.md` with `## Verdict`, `## Coverage`, `## Drift findings`, `## Verified current`, `## Not verified`, `## Corrections by owner`, and `## Prevention`. Every finding must cite the doc file:line and source-of-truth evidence, explain the reader harm, and include corrected text or an exact update. Rank broken install/deploy/recovery/security/API guidance above tone or grammar. Distinguish stale docs from missing docs and generated docs. Recommend durable prevention such as tested snippets, generated reference sections, link checks, or ownership near source—only where it addresses an observed class of drift. On a loop-back, repair only named gaps.\n\nThe deliverable `{{workPath}}/documentation-drift-review.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "reviewer",
+      "advanceWhen": {
+        "file": "{{workPath}}/documentation-drift-review.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/documentation-drift-review.md",
+            "bytes": 1800,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/documentation-drift-review.md",
+            "pattern": "(?:^|\\n)#{1,3}\\s+\\S",
+            "flags": "i",
+            "label": "at least one markdown heading",
+            "artifact": true
+          }
+        ],
+        "onReject": "report",
+        "maxAttempts": 4
+      },
+      "next": "evaluate",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Grade `{{workPath}}/documentation-drift-review.md`: (1) high-harm doc classes are covered; (2) every drift finding cites doc file:line plus source-of-truth file:line or command evidence; (3) commands, examples, links, API/config/default claims, and architecture references were checked where relevant; (4) findings include reader impact and exact corrected text; (5) stale, missing, generated, verified-current, and not-verified docs are distinguished; (6) ownership and priority are actionable; (7) prevention recommendations address observed drift patterns. PASS all or loop back.\n\nThe deliverable lives in the project's artifacts drawer — open `{{workPath}}/documentation-drift-review.md` with `read_artifact`, not `read_file`.\n\nThen record your verdict — this is the whole point of the loop:\n\n1. If any criterion fails, first write the specific gaps to the task notes with `write_task_note`: which file, which part, and what is missing. The \"Write the documentation drift report\" step reads them when it fixes the work.\n2. When you have graded every criterion, write `{{workPath}}/verdict.md` with `write_artifact`. One line per criterion and no preamble: the criterion, its one-line reason, then PASS or FAIL as the last word on the line. Writing verdict.md completes this step.\n\nThe runtime routes on the verdict: every line PASS moves the task to \"Finish\"; any FAIL sends it back to \"Write the documentation drift report\" to fix those gaps, and a review that keeps failing pauses the task for the user. Mark a criterion PASS only when it is met. The build phase's completion gate already blocked a grossly-incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "consumes": [
+        {
+          "file": "{{workPath}}/documentation-drift-review.md",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bPASS\\b(?!\\s*/)",
+            "label": "the verdict marks its criteria PASS",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bFAIL\\b(?!\\s*/)",
+            "label": "no criterion is marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "report",
+        "maxAttempts": 3
+      },
+      "next": "finish",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      }
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "terminal": true,
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      }
+    }
+  ],
+  "version": "1.0.5",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

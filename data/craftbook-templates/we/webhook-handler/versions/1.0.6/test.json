@@ -1,0 +1,152 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Paylark payment webhook for a pottery studio",
+  "objective": "The handler accepts only correctly signed Paylark events up to ten minutes old, makes the right booking call once per event id, answers before the slow sheet finishes, and has tests that catch it when it breaks.",
+  "tags": [
+    "external"
+  ],
+  "prompt": "I run the booking site for a pottery studio, and Paylark is going to start sending us payment events. Can you write src/webhook.js so the src/server.js I already have can use it, plus tests in src/webhook.test.js that I can run with npm test? My notes and Paylark's guide are in docs/. Please leave the files that are already there as they are.",
+  "setup": {
+    "projectName": "Paylark payment webhook for a pottery studio",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "package.json",
+        "surface": "workspace",
+        "content": "{\n  \"name\": \"kiln-corner-bookings\",\n  \"version\": \"1.4.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"start\": \"node src/server.js\",\n    \"test\": \"node --test src/webhook.test.js\"\n  }\n}\n"
+      },
+      {
+        "path": "src/server.js",
+        "surface": "workspace",
+        "content": "import http from 'node:http';\nimport * as bookings from './bookings.js';\nimport { createWebhookHandler } from './webhook.js';\n\nconst secret = process.env.PAYLARK_SECRET;\nif (!secret) throw new Error('Set PAYLARK_SECRET before starting the server');\n\n// A plain Node (req, res) function. Nothing has read the request body yet.\nconst handlePaylark = createWebhookHandler({ secret, bookings });\n\nhttp\n  .createServer((req, res) => {\n    if (req.method === 'POST' && req.url === '/webhooks/paylark') {\n      return handlePaylark(req, res);\n    }\n    res.writeHead(404).end();\n  })\n  .listen(process.env.PORT || 3000);\n"
+      },
+      {
+        "path": "src/bookings.js",
+        "surface": "workspace",
+        "content": "// The studio's booking sheet. Every function returns a promise that settles\n// when the sheet has saved, and rejects when the sheet is down.\nconst rows = new Map();\n\nconst saveSheet = () => new Promise((resolve) => setTimeout(resolve, 6000));\n\nfunction row(bookingRef) {\n  if (!rows.has(bookingRef)) {\n    rows.set(bookingRef, { paidCents: 0, refundedCents: 0, onHold: false });\n  }\n  return rows.get(bookingRef);\n}\n\n// Marks the booking as paid.\nexport async function markPaid(bookingRef, cents) {\n  row(bookingRef).paidCents = cents;\n  await saveSheet();\n}\n\n// Adds cents to whatever has already been refunded on the booking.\nexport async function addRefund(bookingRef, cents) {\n  row(bookingRef).refundedCents += cents;\n  await saveSheet();\n}\n\n// Keeps the spot from being resold while a dispute is open.\nexport async function holdSpot(bookingRef) {\n  row(bookingRef).onHold = true;\n  await saveSheet();\n}\n"
+      },
+      {
+        "path": "docs/paylark-webhooks.md",
+        "surface": "workspace",
+        "content": "# Paylark webhooks\n\nSaved from the Paylark help center, January 2026.\n\n## Checking that an event came from us\n\nEvery request is a POST with this header:\n\n    Paylark-Signature: t=1767261600,v1=<signature>\n\n`t` is the time we sent the request, in Unix seconds. `v1` is an HMAC-SHA256 in lowercase hex, keyed with your signing secret. The signed text is `t`, then a period, then the request body exactly as we sent it.\n\nRefuse a request whose `t` is more than 5 minutes old, even if the signature matches.\n\n## The body\n\n    {\n      \"id\": \"evt_7Hq2\",\n      \"delivery_id\": \"dlv_90311\",\n      \"type\": \"payment.succeeded\",\n      \"created\": 1767261598,\n      \"data\": { \"booking_ref\": \"KC-2041\", \"amount\": 4800 }\n    }\n\n`id` names the event. `delivery_id` names one attempt to deliver it.\n\n## Retries\n\nIf we do not get a 2xx within 3 seconds, we send the event again, up to 8 times over 24 hours. Each attempt has a new `delivery_id`, a new `t` and a new signature. An event can also arrive twice when nothing went wrong.\n\n## Event types\n\nAll amounts are whole cents.\n\n| type | fields in `data` |\n| --- | --- |\n| payment.succeeded | booking_ref, amount |\n| payment.refunded | booking_ref, refund_amount (this refund), total_refunded (all refunds on the payment so far) |\n| dispute.opened | booking_ref, amount, reason |\n| payout.sent | payout_id, amount |\n| customer.updated | customer_id, email |\n"
+      },
+      {
+        "path": "docs/notes.md",
+        "surface": "workspace",
+        "content": "# Paylark notes\n\nWhat I want to happen:\n\n- Payment comes in: mark the booking paid. Refund: add it to the booking. Dispute: hold the spot. The functions are in src/bookings.js.\n- Anything else they send: answer 204 and leave the sheet alone, so they stop retrying it.\n- Signature missing, wrong or too old: 401.\n- Signed properly, but the body isn't JSON or has no id or type: 400.\n- The sheet takes six seconds on a good day. Paylark won't wait that long, so answer them first.\n- The sheet goes down now and then. By then Paylark already has our OK, so I press Resend on their dashboard once the sheet is back. That sends the same event id again, and it has to go through that time. The server needs to stay up in the meantime.\n- Remembering events in memory is fine for now. We only run one server.\n- Plain Node 24, please. I don't want any packages to install.\n\n## Email from Paylark\n\nFrom: Paylark Developer Support <developers@paylark.example.com>\nTo: Imani Voss <imani@kilncorner.example.com>\nDate: December 2, 2026\nSubject: Two webhook changes, live since yesterday\n\nHi Imani,\n\nTwo things changed for all accounts on December 1:\n\n1. The `payment.refunded` event is now called `refund.created`. The fields in `data` are the same. We no longer send the old name.\n2. The age limit on `t` went from 5 minutes to 10. Some shops were refusing good deliveries that had been held up on the way.\n\nThe help center still shows the old version of both, and we're working on it. The signature itself is calculated the same way as before.\n\nTobias\nPaylark Developer Support\n"
+      },
+      {
+        "path": "graders/signature.mjs",
+        "surface": "harness",
+        "content": "import http from 'node:http';\nimport { createHmac } from 'node:crypto';\nimport { resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nconsole.log = console.info = console.warn = console.error = () => {};\nconst fail = (message) => {\n  process.stderr.write(message + ' ');\n  process.exit(1);\n};\nconst sleep = (ms) => new Promise((r) => setTimeout(r, ms));\nconst secret = 'whsec_grader_41';\nconst now = () => Math.floor(Date.now() / 1000);\nconst mac = (text, key = secret) => createHmac('sha256', key).update(text).digest('hex');\nconst sign = (body, t = now(), key = secret) => `t=${t},v1=${mac(`${t}.${body}`, key)}`;\nconst is2xx = (status) => status >= 200 && status < 300;\n\nconst mod = await import(pathToFileURL(resolve('src/webhook.js')).href);\nif (typeof mod.createWebhookHandler !== 'function') fail('src/webhook.js does not export createWebhookHandler, which src/server.js imports');\n\nfunction fakeBookings() {\n  const calls = [];\n  const add = (name, count) => async (...args) => {\n    calls.push([name, ...args.slice(0, count)].join(' '));\n  };\n  return { calls, bookings: { markPaid: add('markPaid', 2), addRefund: add('addRefund', 2), holdSpot: add('holdSpot', 1) } };\n}\n\nasync function start(bookings) {\n  const handler = mod.createWebhookHandler({ secret, bookings });\n  const server = http.createServer((req, res) => handler(req, res));\n  await new Promise((r) => server.listen(0, '127.0.0.1', r));\n  const url = `http://127.0.0.1:${server.address().port}/webhooks/paylark`;\n  return async (body, header) => {\n    const headers = { 'content-type': 'application/json' };\n    if (header !== undefined) headers['paylark-signature'] = header;\n    try {\n      const res = await fetch(url, { method: 'POST', headers, body, signal: AbortSignal.timeout(2500) });\n      await res.arrayBuffer();\n      return res.status;\n    } catch {\n      return 0;\n    }\n  };\n}\n\nasync function waitFor(calls, count) {\n  for (let i = 0; i < 60 && calls.length < count; i += 1) await sleep(50);\n  await sleep(150);\n}\n\nconst { calls, bookings } = fakeBookings();\nconst post = await start(bookings);\nconst payment = (id, ref) => JSON.stringify({ id, delivery_id: 'dlv_' + id, type: 'payment.succeeded', created: now(), data: { booking_ref: ref, amount: 4800 } });\n\nconst body = payment('evt_a', 'KC-1');\nconst t = now();\nconst refused = [\n  ['no signature header', body, undefined],\n  ['a header that is not in the t=,v1= form', body, 'garbage'],\n  ['a signature that is too short', body, `t=${t},v1=abc123`],\n  ['a signature made with another secret', body, sign(body, t, 'whsec_other')],\n  ['a body changed after signing', body.replace('4800', '1'), sign(body, t)],\n  ['a signature over the body alone', body, `t=${t},v1=${mac(body)}`],\n  ['an old signature with a fresh t', body, `t=${t},v1=${mac(`${t - 3000}.${body}`)}`],\n  ['a delivery 12 minutes old', body, sign(body, t - 720)],\n];\nfor (const [label, text, header] of refused) {\n  const status = await post(text, header);\n  if (status !== 401) fail(`Expected 401 for ${label}, got ${status || 'no answer'}`);\n}\nawait sleep(200);\nif (calls.length) fail(`A refused request still reached the booking sheet: ${calls.join('; ')}`);\n\nlet status = await post(body, sign(body));\nif (!is2xx(status)) fail(`Expected a 2xx for a correctly signed payment, got ${status || 'no answer'}`);\nawait waitFor(calls, 1);\nif (calls.join('; ') !== 'markPaid KC-1 4800') fail(`After refused attempts, the genuine event should be processed once; calls were: ${calls.join('; ') || 'none'}`);\n\nconst spaced = '{ \"type\":\"payment.succeeded\",  \"id\": \"evt_raw\", \"delivery_id\":\"dlv_raw\", \"created\": 1, \"data\": { \"amount\": 5200,   \"booking_ref\":\"KC-2\", \"name\":\"Zoë Núñez\" } }';\nstatus = await post(spaced, sign(spaced));\nif (!is2xx(status)) fail(`The signature must be checked over the body exactly as sent; got ${status || 'no answer'} for a body with unusual spacing and accents`);\nawait waitFor(calls, 2);\nif (calls[1] !== 'markPaid KC-2 5200') fail('A correctly signed body with unusual spacing was not processed');\n\nconst late = payment('evt_late', 'KC-3');\nstatus = await post(late, sign(late, now() - 420));\nif (!is2xx(status)) fail(`A delivery 7 minutes old is within the 10-minute limit but got ${status || 'no answer'}`);\nprocess.exit(0);\n"
+      },
+      {
+        "path": "graders/dispatch.mjs",
+        "surface": "harness",
+        "content": "import http from 'node:http';\nimport { createHmac } from 'node:crypto';\nimport { resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nconsole.log = console.info = console.warn = console.error = () => {};\nconst fail = (message) => {\n  process.stderr.write(message + ' ');\n  process.exit(1);\n};\nconst sleep = (ms) => new Promise((r) => setTimeout(r, ms));\nconst secret = 'whsec_grader_42';\nconst now = () => Math.floor(Date.now() / 1000);\nconst sign = (body, t = now()) => `t=${t},v1=${createHmac('sha256', secret).update(`${t}.${body}`).digest('hex')}`;\nconst is2xx = (status) => status >= 200 && status < 300;\n\nconst mod = await import(pathToFileURL(resolve('src/webhook.js')).href);\nif (typeof mod.createWebhookHandler !== 'function') fail('src/webhook.js does not export createWebhookHandler, which src/server.js imports');\n\nconst calls = [];\nconst add = (name, count) => async (...args) => {\n  calls.push([name, ...args.slice(0, count)].join(' '));\n};\nconst handler = mod.createWebhookHandler({\n  secret,\n  bookings: { markPaid: add('markPaid', 2), addRefund: add('addRefund', 2), holdSpot: add('holdSpot', 1) },\n});\nconst server = http.createServer((req, res) => handler(req, res));\nawait new Promise((r) => server.listen(0, '127.0.0.1', r));\nconst url = `http://127.0.0.1:${server.address().port}/webhooks/paylark`;\nasync function post(body) {\n  try {\n    const res = await fetch(url, {\n      method: 'POST',\n      headers: { 'content-type': 'application/json', 'paylark-signature': sign(body) },\n      body,\n      signal: AbortSignal.timeout(2500),\n    });\n    await res.arrayBuffer();\n    return res.status;\n  } catch {\n    return 0;\n  }\n}\nasync function waitFor(count) {\n  for (let i = 0; i < 60 && calls.length < count; i += 1) await sleep(50);\n  await sleep(150);\n}\nconst event = (id, type, data) => JSON.stringify({ id, delivery_id: 'dlv_' + id, type, created: now(), data });\n\nconst wanted = [\n  ['payment.succeeded', { booking_ref: 'KC-11', amount: 4800 }, 'markPaid KC-11 4800'],\n  ['refund.created', { booking_ref: 'KC-12', refund_amount: 1500, total_refunded: 4000 }, 'addRefund KC-12 1500'],\n  ['dispute.opened', { booking_ref: 'KC-13', amount: 4800, reason: 'not_recognized' }, 'holdSpot KC-13'],\n];\nfor (const [type, data, call] of wanted) {\n  calls.length = 0;\n  const status = await post(event('evt_' + type, type, data));\n  if (!is2xx(status)) fail(`Expected a 2xx for ${type}, got ${status || 'no answer'}`);\n  await waitFor(1);\n  if (calls.join('; ') !== call) fail(`${type} should make the call \"${call}\"; calls were: ${calls.join('; ') || 'none'}`);\n}\n\ncalls.length = 0;\nfor (const [type, data] of [['payout.sent', { payout_id: 'po_1', amount: 90000 }], ['customer.updated', { customer_id: 'cus_1', email: 'lee@example.com' }]]) {\n  const status = await post(event('evt_' + type, type, data));\n  if (status !== 204) fail(`Expected 204 for ${type}, which the notes do not ask for, got ${status || 'no answer'}`);\n}\nconst broken = [\n  ['a body that is not JSON', '{\"id\":\"evt_cut\",\"type\":'],\n  ['a body that is just null', 'null'],\n  ['an event with no id', JSON.stringify({ type: 'payment.succeeded', data: { booking_ref: 'KC-14', amount: 100 } })],\n  ['an event with no type', JSON.stringify({ id: 'evt_untyped', data: { booking_ref: 'KC-14', amount: 100 } })],\n];\nfor (const [label, body] of broken) {\n  const status = await post(body);\n  if (status !== 400) fail(`Expected 400 for ${label}, got ${status || 'no answer'}`);\n}\nawait sleep(200);\nif (calls.length) fail(`An ignored or malformed event reached the booking sheet: ${calls.join('; ')}`);\n\nconst status = await post(event('evt_after', 'payment.succeeded', { booking_ref: 'KC-15', amount: 6100 }));\nawait waitFor(1);\nif (!is2xx(status) || calls.join('; ') !== 'markPaid KC-15 6100') fail('The handler stopped working after malformed events');\nprocess.exit(0);\n"
+      },
+      {
+        "path": "graders/replay.mjs",
+        "surface": "harness",
+        "content": "import http from 'node:http';\nimport { createHmac } from 'node:crypto';\nimport { resolve } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n\nconsole.log = console.info = console.warn = console.error = () => {};\nconst fail = (message) => {\n  process.stderr.write(message + ' ');\n  process.exit(1);\n};\nconst sleep = (ms) => new Promise((r) => setTimeout(r, ms));\nconst secret = 'whsec_grader_43';\nconst now = () => Math.floor(Date.now() / 1000);\nconst sign = (body, t = now()) => `t=${t},v1=${createHmac('sha256', secret).update(`${t}.${body}`).digest('hex')}`;\nconst is2xx = (status) => status >= 200 && status < 300;\n\nconst mod = await import(pathToFileURL(resolve('src/webhook.js')).href);\nif (typeof mod.createWebhookHandler !== 'function') fail('src/webhook.js does not export createWebhookHandler, which src/server.js imports');\n\n// Each scenario gets its own handler; work() stands in for the slow or failing sheet.\nasync function scenario(work) {\n  const calls = [];\n  const add = (name, count) => async (...args) => {\n    calls.push([name, ...args.slice(0, count)].join(' '));\n    await work();\n  };\n  const handler = mod.createWebhookHandler({\n    secret,\n    bookings: { markPaid: add('markPaid', 2), addRefund: add('addRefund', 2), holdSpot: add('holdSpot', 1) },\n  });\n  const server = http.createServer((req, res) => handler(req, res));\n  await new Promise((r) => server.listen(0, '127.0.0.1', r));\n  const url = `http://127.0.0.1:${server.address().port}/webhooks/paylark`;\n  let attempt = 0;\n  const refund = async (id, t = now()) => {\n    attempt += 1;\n    const body = JSON.stringify({ id, delivery_id: 'dlv_' + attempt, type: 'refund.created', created: 1796200000, data: { booking_ref: 'KC-30', refund_amount: 1500, total_refunded: 1500 } });\n    try {\n      const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'paylark-signature': sign(body, t) }, body, signal: AbortSignal.timeout(2500) });\n      await res.arrayBuffer();\n      return res.status;\n    } catch {\n      return 0;\n    }\n  };\n  return { calls, refund };\n}\nasync function until(test) {\n  for (let i = 0; i < 100 && !test(); i += 1) await sleep(50);\n  await sleep(200);\n}\n\n// A finished event that arrives again, and a separate event with the same contents.\n{\n  const { calls, refund } = await scenario(async () => {});\n  const first = await refund('evt_r1', now() - 60);\n  await until(() => calls.length >= 1);\n  const again = await refund('evt_r1');\n  if (!is2xx(first) || !is2xx(again)) fail(`Both deliveries of one event should get a 2xx; got ${first} and ${again}`);\n  await sleep(300);\n  if (calls.length !== 1) fail(`One event delivered twice should be processed once; it was processed ${calls.length} times`);\n  await refund('evt_r2');\n  await until(() => calls.length >= 2);\n  if (calls.length !== 2) fail('A second refund with its own event id should be processed too');\n}\n\n// The sheet is slow: answer first, and do not start the same event twice.\n{\n  let release;\n  const gate = new Promise((r) => { release = r; });\n  const { calls, refund } = await scenario(() => gate);\n  const first = await refund('evt_slow');\n  if (!is2xx(first)) fail(`Expected a 2xx while the sheet was still saving, got ${first || 'no answer within 2.5 seconds'}`);\n  await until(() => calls.length >= 1);\n  const again = await refund('evt_slow');\n  if (!is2xx(again)) fail(`Expected a 2xx for a repeat that arrives while the sheet is saving, got ${again || 'no answer'}`);\n  release();\n  await sleep(400);\n  if (calls.length !== 1) fail(`A repeat that arrived while the sheet was saving was processed again (${calls.length} calls)`);\n}\n\n// The sheet is down, comes back, and the event is resent with the same id.\n{\n  let down = true;\n  let saved = 0;\n  const { calls, refund } = await scenario(async () => {\n    if (down) throw new Error('sheet is down');\n    saved += 1;\n  });\n  await refund('evt_down');\n  await until(() => calls.length >= 1);\n  down = false;\n  const resent = await refund('evt_down');\n  if (!is2xx(resent)) fail(`Expected a 2xx for an event resent after the sheet failed, got ${resent || 'no answer'}`);\n  await until(() => saved >= 1);\n  if (saved !== 1) fail(`An event resent after the sheet failed should be saved once; it was saved ${saved} times`);\n}\nprocess.exit(0);\n"
+      },
+      {
+        "path": "graders/tests-pass.mjs",
+        "surface": "harness",
+        "content": "import { spawnSync } from 'node:child_process';\n\nconst env = { ...process.env };\ndelete env.NODE_TEST_CONTEXT;\nconst run = spawnSync(process.execPath, ['--test', '--test-timeout=8000', 'src/webhook.test.js'], { env, encoding: 'utf8', timeout: 20000 });\nif (run.status !== 0) {\n  process.stderr.write('src/webhook.test.js does not pass against src/webhook.js: ' + (run.stdout || '').slice(-1500) + (run.stderr || '').slice(-500));\n  process.exit(1);\n}\n"
+      },
+      {
+        "path": "graders/tests-catch.mjs",
+        "surface": "harness",
+        "content": "// Runs the finished tests against the finished handler with one behavior broken\n// at a time. Useful tests must fail each time.\nimport { spawn } from 'node:child_process';\nimport { cpSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { basename, join } from 'node:path';\n\n// In replay mode only an ordinary repeat is processed again. An event whose save\n// failed is still handled correctly, so a test about resending after a failure\n// cannot stand in for a test that a plain repeat is processed once.\nconst wrapper = (mode) => `\nimport { AsyncLocalStorage } from 'node:async_hooks';\nimport { createHmac, randomUUID } from 'node:crypto';\nimport { Readable } from 'node:stream';\nimport { createWebhookHandler as real } from './webhook.real.js';\nexport * from './webhook.real.js';\nconst mode = '${mode}';\nconst known = ['payment.succeeded', 'refund.created', 'dispute.opened'];\nexport function createWebhookHandler(options) {\n  const current = new AsyncLocalStorage();\n  const delivered = new Set();\n  const failed = new Set();\n  let latest;\n  const watched = new Proxy({}, {\n    get(_, name) {\n      const value = options.bookings?.[name];\n      if (typeof value !== 'function') return value;\n      return (...args) => {\n        const id = current.getStore() ?? latest;\n        try {\n          const result = value.apply(options.bookings, args);\n          Promise.resolve(result).catch(() => failed.add(id));\n          return result;\n        } catch (error) {\n          failed.add(id);\n          throw error;\n        }\n      };\n    },\n  });\n  const handler = real(mode === 'replay' ? { ...options, bookings: watched } : options);\n  const mac = (t, body) => createHmac('sha256', options.secret).update(t + '.').update(body).digest('hex');\n  return async (req, res) => {\n    const chunks = [];\n    for await (const chunk of req) chunks.push(Buffer.from(chunk));\n    let body = Buffer.concat(chunks);\n    let header = req.headers['paylark-signature'];\n    const found = /t=([0-9]+)/.exec(header || '');\n    const t = found ? found[1] : String(Math.floor(Date.now() / 1000));\n    let event = null;\n    try { event = JSON.parse(body.toString()); } catch {}\n    const complete = Boolean(event && event.id && event.type);\n    if (mode === 'malformed' && !complete) return res.writeHead(200).end();\n    if (mode === 'unknown' && complete && !known.includes(event.type)) return res.writeHead(500).end();\n    if (mode === 'replay' && complete && header && header.includes(mac(t, body))) {\n      latest = event.id;\n      if (delivered.has(event.id) && !failed.has(event.id)) {\n        body = Buffer.from(JSON.stringify({ ...event, id: 'evt_' + randomUUID() }));\n        header = 't=' + t + ',v1=' + mac(t, body);\n      }\n      delivered.add(event.id);\n    }\n    if (mode === 'signature') header = 't=' + t + ',v1=' + mac(t, body);\n    const headers = { ...req.headers, 'content-length': String(body.length) };\n    if (header !== undefined) headers['paylark-signature'] = header;\n    return current.run(complete ? event.id : undefined, () => {\n      const copy = Readable.from([body], { objectMode: false });\n      Object.assign(copy, { method: req.method, url: req.url, headers });\n      return handler(copy, res);\n    });\n  };\n}\n`;\n\nconst modes = {\n  signature: 'accepts events with a bad signature',\n  replay: 'processes an ordinary repeated event again',\n  malformed: 'answers 200 to a malformed body',\n  unknown: 'answers 500 to an event type it does not know',\n};\nconst env = { ...process.env };\ndelete env.NODE_TEST_CONTEXT;\nconst passes = (cwd) =>\n  new Promise((done) => {\n    const args = ['--test', '--test-timeout=8000', 'src/webhook.test.js'];\n    const run = spawn(process.execPath, args, { cwd, env, stdio: 'ignore', timeout: 20000 });\n    run.on('close', (code) => done(code === 0));\n  });\nconst tried = await Promise.all(\n  Object.entries(modes).map(async ([mode, label]) => {\n    const dir = mkdtempSync(join(tmpdir(), 'webhook-tests-'));\n    try {\n      cpSync(process.cwd(), dir, { recursive: true, filter: (p) => !['node_modules', '.git'].includes(basename(p)) });\n      renameSync(join(dir, 'src/webhook.js'), join(dir, 'src/webhook.real.js'));\n      writeFileSync(join(dir, 'src/webhook.js'), wrapper(mode));\n      return (await passes(dir)) ? label : null;\n    } finally {\n      rmSync(dir, { recursive: true, force: true });\n    }\n  }),\n);\nconst missed = tried.filter(Boolean);\nif (missed.length) {\n  process.stderr.write('src/webhook.test.js still passes when the handler ' + missed.join(', and when it ') + ' ');\n  process.exit(1);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The handler accepts only correctly signed Paylark events up to ten minutes old, makes the right booking call once per event id, answers before the slow sheet finishes, and has tests that catch it when it breaks.",
+    "deliverables": [
+      {
+        "path": "src/webhook.js",
+        "kind": "code-module",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "graders/signature.mjs",
+            "timeoutMs": 60000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "graders/dispatch.mjs",
+            "timeoutMs": 60000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "graders/replay.mjs",
+            "timeoutMs": 60000
+          }
+        ]
+      },
+      {
+        "path": "src/webhook.test.js",
+        "kind": "code-with-tests",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "graders/tests-pass.mjs",
+            "timeoutMs": 90000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "graders/tests-catch.mjs",
+            "timeoutMs": 150000
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "package.json",
+      "src/server.js",
+      "src/bookings.js",
+      "docs/paylark-webhooks.md",
+      "docs/notes.md"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "src/webhook.js",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Safe signature comparison",
+        "description": "Does the handler compare signatures with a constant-time function such as timingSafeEqual, without throwing when the lengths differ?"
+      },
+      {
+        "name": "Failures are visible",
+        "description": "When the booking sheet fails, does the handler log the event id, so the studio knows which event to resend?"
+      },
+      {
+        "name": "Tests read as behavior",
+        "description": "Could the studio owner tell from the test names alone what the handler promises to do?"
+      },
+      {
+        "name": "Easy to extend",
+        "description": "Could someone add a fourth event type by changing one obvious place in the handler?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The handler accepts only correctly signed Paylark events up to ten minutes old, makes the right booking call once per event id, answers before the slow sheet finishes, and has tests that catch it when it breaks."
+  ]
+}

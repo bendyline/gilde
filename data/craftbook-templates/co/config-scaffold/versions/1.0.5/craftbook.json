@@ -1,0 +1,358 @@
+{
+  "id": "config-scaffold",
+  "name": "Project Config Scaffold",
+  "description": "Bootstrap a project's configuration — the tooling, linter, formatter, tsconfig/compiler, scripts, and ignore files — into a coherent, conflict-free baseline that actually works together. Scopes the config surface FIRST — every tool, its config file, the settings, and how they must agree (formatter vs linter, strict compiler) — then writes the config files and scripts, then verifies the toolchain runs clean with no conflicts. Covers linter/formatter config, compiler/tsconfig, package scripts, editorconfig, gitignore, and ensuring tools do not fight each other.",
+  "entryStepId": "scope",
+  "triggers": [
+    "scaffold project config",
+    "set up linting and formatting",
+    "bootstrap a project",
+    "create config files",
+    "tooling setup"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "A coherent baseline of project configuration: formatter, linter, compiler, package scripts and ignore files that agree with each other. Every script runs clean on the scaffold, with no conflict between tools.",
+    "deliverables": [
+      {
+        "id": "manifest",
+        "path": "package.json",
+        "kind": "json",
+        "description": "The package manifest, with lint, format, typecheck, test and build scripts wired to real commands and the tools they call declared as dependencies"
+      },
+      {
+        "id": "gitignore",
+        "path": ".gitignore",
+        "kind": "generic-file",
+        "description": "The Git ignore file, excluding installed dependencies and build output"
+      },
+      {
+        "id": "config-files",
+        "path": "./",
+        "kind": "generic-file",
+        "description": "The other config files, each where its tool reads it: formatter, linter, compiler/tsconfig, test runner if it needs one, tool-specific ignores and .editorconfig"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "manifest-valid",
+        "kind": "acceptance",
+        "text": "package.json exists and is valid JSON",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "package.json",
+            "bytes": 2
+          },
+          {
+            "kind": "sniff",
+            "file": "package.json",
+            "sniff": "json-valid"
+          }
+        ]
+      },
+      {
+        "id": "scripts-present",
+        "kind": "acceptance",
+        "text": "package.json has a \"scripts\" block that defines the project's commands",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "package.json",
+            "pattern": "\"scripts\"\\s*:\\s*\\{\\s*\"[^\"]+\"\\s*:\\s*\"[^\"]",
+            "label": "a \"scripts\" block with at least one command"
+          }
+        ]
+      },
+      {
+        "id": "deps-ignored",
+        "kind": "acceptance",
+        "text": ".gitignore excludes installed dependencies (\"node_modules\")",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": ".gitignore",
+            "pattern": "node_modules|\\.pnp",
+            "flags": "i",
+            "label": "installed dependencies are ignored"
+          }
+        ]
+      },
+      {
+        "id": "config-complete",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Every tool the project needs has its config file, and lint, format, typecheck, test and build each have a script that calls a real command, not a placeholder",
+        "judge": {
+          "rubric": "Does every tool in use have its config where the tool reads it, and do lint, format, typecheck, test and build each have a script that calls a real command?"
+        }
+      },
+      {
+        "id": "scripts-run",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Lint, format check, typecheck, test and build were each run on the scaffold and finish without errors",
+        "judge": {
+          "rubric": "Were the lint, format-check, typecheck, test and build scripts each actually run on the scaffold, and did each finish without errors?"
+        }
+      },
+      {
+        "id": "no-tool-conflict",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The linter leaves formatting to the formatter: no lint rule contradicts formatter output, and .editorconfig agrees on indentation, line width and line endings",
+        "judge": {
+          "rubric": "Is the setup free of any lint rule or .editorconfig setting that contradicts what the formatter produces?"
+        }
+      },
+      {
+        "id": "compiler-fits",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The compiler or type-checker runs in strict mode, and its target and module settings match the runtime the project uses",
+        "judge": {
+          "rubric": "Is strict type checking on, and do the compiler's target and module settings match the project's runtime?"
+        }
+      },
+      {
+        "id": "ignores-agree",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Git, the linter and the formatter all skip dependencies and the build output folder the compiler really writes to, without hiding source files",
+        "judge": {
+          "rubric": "Do the Git, linter and formatter ignores all exclude dependencies and the actual build output folder while leaving source files covered?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Scope the config",
+      "description": "lock the tools, files, settings, and agreements",
+      "prompt": "Scope the configuration before writing files. Step 1: List the tools the project needs (formatter, linter, compiler/type-checker, test runner, etc.) and the config file each one reads. Step 2: For each, decide the key settings (e.g. strict compiler, line width, rule set). Step 3: Crucially, decide how the tools must AGREE so they do not fight — e.g. the linter defers formatting to the formatter, the compiler target matches the runtime. Step 4: Decide the package scripts (lint, format, typecheck, test, build) and the ignore files (.gitignore, tool ignores, .editorconfig). Step 5: Write a numbered acceptance-criteria checklist of 5-9 items (e.g. 'every script runs without error', 'formatter and linter do not conflict', 'the type-checker passes on the scaffold', 'ignore files exclude build output and deps'). `write_task_note` the config plan + checklist and write the same to the produces path.\n\nThe deliverable `{{workPath}}/scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "planner",
+      "advanceWhen": {
+        "file": "{{workPath}}/scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/scope.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "build",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      }
+    },
+    {
+      "id": "build",
+      "name": "Write the config",
+      "description": "create the config files + scripts to the plan",
+      "prompt": "Create the configuration files to the plan. Step 1: Write each tool's config file with the scoped settings, and the package manifest's scripts (lint/format/typecheck/test/build) wired to real commands. Step 2: Configure the linter and formatter to defer to each other so they do not conflict, and align the compiler target with the runtime. Step 3: Write the ignore files (.gitignore, tool-specific ignores, .editorconfig) excluding deps and build output. Step 4: Run each script (lint, format --check, typecheck) on the scaffold and confirm they pass without errors or conflicting complaints. Write the primary manifest/config to the produces path. On a loop-back, fix only the named conflict/gap. `write_task_note` the file paths and which criteria now pass.",
+      "suggestedRole": "developer",
+      "advanceWhen": {
+        "file": "package.json",
+        "minBytes": 1,
+        "sniff": "json-valid"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "package.json",
+            "bytes": 2
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkJsonValid",
+            "scope": "standard",
+            "inputs": {
+              "file": "package.json"
+            }
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 4
+      },
+      "next": "evaluate",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      }
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Run each configured script on the scaffold. For EACH acceptance criterion: confirm lint, format-check, typecheck, and build/test scripts run without error, confirm the formatter and linter do NOT fight each other (no rule both formats and lints in conflict), confirm the type-checker passes, and confirm ignore files exclude deps/build output. Write PASS/FAIL per criterion; a formatter-vs-linter conflict is a FAIL.\n\nThen record your verdict — this is the whole point of the loop:\n\n1. If any criterion fails, first write the specific gaps to the task notes with `write_task_note`: which file, which part, and what is missing. The \"Write the config\" step reads them when it fixes the work.\n2. When you have graded every criterion, write `{{workPath}}/verdict.md` with `write_artifact`. One line per criterion and no preamble: the criterion, its one-line reason, then PASS or FAIL as the last word on the line. Writing verdict.md completes this step.\n\nThe runtime routes on the verdict: every line PASS moves the task to \"Finish\"; any FAIL sends it back to \"Write the config\" to fix those gaps, and a review that keeps failing pauses the task for the user. Mark a criterion PASS only when it is met. The build phase's completion gate already blocked a grossly-incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "consumes": [
+        {
+          "file": "package.json"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bPASS\\b(?!\\s*/)",
+            "label": "the verdict marks its criteria PASS",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bFAIL\\b(?!\\s*/)",
+            "label": "no criterion is marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 3
+      },
+      "next": "finish",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      }
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "terminal": true,
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      }
+    }
+  ],
+  "version": "1.0.5",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

@@ -1,0 +1,516 @@
+{
+  "id": "corpus-email-digest",
+  "name": "Daily Email Digest from a Corpus",
+  "description": "Produce an email-ready digest that summarizes a corpus of content (docs, feeds, notes) for a recurring send. Scopes what matters and the format first, drafts the digest in a consistent voice, then builds the email-ready output and evaluates for accuracy and scannability.",
+  "entryStepId": "scope",
+  "triggers": [
+    "daily summary",
+    "email digest",
+    "summarize this corpus",
+    "briefing"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer for this run's intermediate files. Defaults to this task's own folder so concurrent runs never overwrite each other; override with a stable name only when runs should deliberately share working files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "An email-ready HTML digest of the supplied corpus that a reader can scan in under a minute: what matters most comes first, each item is one tight line with its source named beside it, and nothing is stated that the corpus does not show.",
+    "deliverables": [
+      {
+        "id": "digest",
+        "path": "digest.html",
+        "kind": "html-page",
+        "description": "The finished digest as one self-contained HTML email: subject line, headline, then short sections of top items, one line each with its source file beside it. Built from semantic, email-safe tables or blocks, with styles inline or in a small embedded style block."
+      }
+    ],
+    "grounding": {
+      "citationStyle": "any"
+    },
+    "criteria": [
+      {
+        "id": "complete-html",
+        "kind": "acceptance",
+        "text": "digest.html is a complete, well-formed HTML page holding the whole digest, not a stub",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "digest.html",
+            "bytes": 1100
+          },
+          {
+            "kind": "sniff",
+            "file": "digest.html",
+            "sniff": "html-complete"
+          },
+          {
+            "kind": "htmlLint",
+            "file": "digest.html"
+          }
+        ]
+      },
+      {
+        "id": "subject-line",
+        "kind": "acceptance",
+        "text": "The subject line appears in the visible or preheader content, labeled \"Subject:\"",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "digest.html",
+            "pattern": "subject(?:\\s+line)?\\s*(?:<[^>]+>\\s*)*:",
+            "flags": "i",
+            "label": "subject line"
+          }
+        ]
+      },
+      {
+        "id": "sources-named",
+        "kind": "acceptance",
+        "text": "Every item names its source file right beside it, for example \"(source: notes/launch.md)\"",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "digest.html",
+            "pattern": "\\.(?:md|txt|csv|json|pdf|docx?|eml|xml)\\b|sources?\\s*(?:<[^>]+>\\s*)*:",
+            "flags": "i",
+            "label": "source citations"
+          }
+        ]
+      },
+      {
+        "id": "styled",
+        "kind": "quality",
+        "text": "It is styled for email, with at least 350 bytes of CSS kept in the page, such as a small embedded style block",
+        "checks": [
+          {
+            "kind": "cssMinBytes",
+            "bytes": 350,
+            "file": "digest.html"
+          }
+        ]
+      },
+      {
+        "id": "self-contained",
+        "kind": "acceptance",
+        "text": "It uses no scripts, external stylesheets, or images and other assets loaded from the network",
+        "checks": [
+          {
+            "kind": "notContains",
+            "file": "digest.html",
+            "pattern": "<script\\b|<link\\b[^>]*\\bstylesheet\\b|<(?:img|iframe|video|audio|source)\\b[^>]*\\bsrc\\s*=\\s*[\"']?\\s*(?:https?:)?//",
+            "flags": "i",
+            "label": "no scripts, external CSS or network assets"
+          }
+        ]
+      },
+      {
+        "id": "grounded",
+        "kind": "quality",
+        "text": "Every number, date and quote appears in the corpus file its item cites",
+        "checks": [
+          {
+            "kind": "claimsGrounded",
+            "file": "digest.html",
+            "maxUncited": 5
+          }
+        ],
+        "enforce": "advisory"
+      },
+      {
+        "id": "no-invention",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "No fact is invented, and facts from different sources are not merged into a claim that neither one supports",
+        "judge": {
+          "rubric": "Does every item trace to a fact in the corpus file it names, with nothing invented and no unsupported merging of sources?"
+        }
+      },
+      {
+        "id": "in-window",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "The digest covers a clear date window, and no item falls outside it",
+        "judge": {
+          "rubric": "Is the digest's date window clear, and does every item fall inside it according to the corpus?"
+        }
+      },
+      {
+        "id": "right-items",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The items are chosen from the whole corpus, lead with what matters most, and leave out no major development in the window",
+        "judge": {
+          "rubric": "Having looked at every corpus file, does the digest lead with the most important items and include every major one in its window?"
+        }
+      },
+      {
+        "id": "scannable",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "It scans in under a minute: a few items per section, one tight line each, in a consistent voice",
+        "judge": {
+          "rubric": "Can a reader take in the digest in under a minute, with short sections, one tight line per item and a consistent voice throughout?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Scope the digest",
+      "description": "what to include, sections, format, length",
+      "prompt": "List and read every supplied corpus file with workspace tools before scoping. Decide the digest window, included sources, section structure (headline, top items, one line each), target length, tone, citation format, and subject-line convention. Write an **acceptance-criteria checklist** (\"≤ N items per section\", \"every item cites its source\", \"scannable in under a minute\", \"no item outside the window\", \"no invented facts\"). Save the scope + checklist to artifact `{{workPath}}/scope.md` with `write_artifact`; note the path in task notes.",
+      "suggestedRole": "planner",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/scope.md",
+            "bytes": 500,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/scope.md",
+            "pattern": "citation|source",
+            "flags": "i",
+            "label": "citation policy",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/scope.md",
+            "pattern": "window|fresh|date",
+            "flags": "i",
+            "label": "freshness window",
+            "artifact": true
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "draft"
+    },
+    {
+      "id": "draft",
+      "name": "Draft the digest",
+      "description": "write the digest from the corpus, with citations",
+      "prompt": "Read artifact `{{workPath}}/scope.md` with `read_artifact`, then re-read every included corpus source with workspace `read_file`. Write the digest to the scoped structure: a subject line, one tight line per item, and an adjacent source filename/citation for every item. Lead with what matters, keep a consistent voice, and do not invent or merge unsupported facts. Save the complete draft to artifact `{{workPath}}/draft.md` with `write_artifact`; note the path in task notes.",
+      "suggestedRole": "copywriter",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "consumes": [
+        {
+          "file": "{{workPath}}/scope.md",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/draft.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/draft.md",
+            "bytes": 700,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/draft.md",
+            "pattern": "subject\\s*:",
+            "flags": "i",
+            "label": "subject line",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/draft.md",
+            "pattern": "\\.md\\b|source\\s*:",
+            "flags": "i",
+            "label": "source citations",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/draft.md",
+            "pattern": "(?:^|\\n)#{1,3}\\s+\\S",
+            "flags": "i",
+            "label": "at least one markdown heading",
+            "artifact": true
+          }
+        ],
+        "onReject": "draft",
+        "maxAttempts": 3
+      },
+      "next": "build"
+    },
+    {
+      "id": "build",
+      "name": "Build the email output",
+      "description": "render to an email-ready format",
+      "prompt": "Read artifacts `{{workPath}}/scope.md` and `{{workPath}}/draft.md` with `read_artifact`. Render the approved draft to workspace `digest.html` with `write_file`. Include the subject line in visible/preheader content, preserve every adjacent source citation, use semantic email-safe tables or blocks, and keep styles inline or in a small embedded style block with no external CSS, scripts, or network assets. On a loop-back, fix only the named gaps. `write_task_note` the workspace output path and item/source counts.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "consumes": [
+        {
+          "file": "{{workPath}}/scope.md",
+          "artifact": true
+        },
+        {
+          "file": "{{workPath}}/draft.md",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "digest.html",
+        "minBytes": 1,
+        "sniff": "html-complete"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "digest.html",
+            "bytes": 2200
+          },
+          {
+            "kind": "htmlLint",
+            "file": "digest.html"
+          },
+          {
+            "kind": "cssMinBytes",
+            "bytes": 350,
+            "file": "digest.html"
+          },
+          {
+            "kind": "contains",
+            "file": "digest.html",
+            "pattern": "subject\\s*:",
+            "flags": "i",
+            "label": "subject line"
+          },
+          {
+            "kind": "contains",
+            "file": "digest.html",
+            "pattern": "\\.md\\b|source\\s*:",
+            "flags": "i",
+            "label": "source citations"
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkHtmlComplete",
+            "scope": "standard",
+            "inputs": {
+              "file": "digest.html"
+            }
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 4
+      },
+      "next": "evaluate"
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Read workspace `digest.html` with `read_file`, artifacts `{{workPath}}/scope.md` and `{{workPath}}/draft.md` with `read_artifact`, and the original corpus files with workspace tools. Check accuracy (every item traces to a corpus fact, nothing invented), citations (each item names its source), scannability, section/item limits, and freshness window. Confirm the HTML preserves the approved draft and has no external dependencies. Write PASS/FAIL per criterion.\n\nThen record your verdict — this is the whole point of the loop:\n\n1. If any criterion fails, first write the specific gaps to the task notes with `write_task_note`: which file, which part, and what is missing. The \"Build the email output\" step reads them when it fixes the work.\n2. When you have graded every criterion, write `{{workPath}}/verdict.md` with `write_artifact`. One line per criterion and no preamble: the criterion, its one-line reason, then PASS or FAIL as the last word on the line. Writing verdict.md completes this step.\n\nThe runtime routes on the verdict: every line PASS moves the task to \"Finish\"; any FAIL sends it back to \"Build the email output\" to fix those gaps, and a review that keeps failing pauses the task for the user. Mark a criterion PASS only when it is met. The build phase's completion gate already blocked a grossly-incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "consumes": [
+        {
+          "file": "digest.html"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bPASS\\b(?!\\s*/)",
+            "label": "the verdict marks its criteria PASS",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bFAIL\\b(?!\\s*/)",
+            "label": "no criterion is marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 3
+      },
+      "next": "finish"
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "terminal": true
+    }
+  ],
+  "version": "1.2.6",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

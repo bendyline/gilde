@@ -1,0 +1,404 @@
+{
+  "id": "code-review",
+  "name": "Code Review",
+  "description": "Review one staged change set and deliver a gated report.\n\nThe change set is snapshotted ahead of time into the project artifacts drawer at `reviews/<reviewId>/`: `manifest.json` (kind, base/head, changed files, and — for branch reviews — the commit list) plus `changes.diff` (the unified diff). Three steps:\n\n1. **Scope** — read the snapshot, note the review kind and the themes to check\n2. **Report** — walk the diff and write `reviews/<reviewId>/report.md` (Summary, severity-ranked Findings table with file:line citations, Verdict)\n3. **Done** — stamp the verdict to task notes\n\nThe reviewer never modifies project source — the only deliverable is the report artifact. Reports must ground every finding in the actual diff; the completion gate checks structure, citations, and verdict consistency.",
+  "entryStepId": "scope",
+  "triggers": [
+    "review my uncommitted changes",
+    "review the working tree",
+    "review this branch against main",
+    "review the staged change set"
+  ],
+  "command": "code-review",
+  "requirements": [
+    {
+      "kind": "github"
+    }
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "reviewId": {
+        "type": "string",
+        "askUser": true,
+        "title": "Review id",
+        "description": "The staged snapshot folder under the project artifacts: reviews/<reviewId>/. Filled automatically when launched from the Review panel."
+      },
+      "focus": {
+        "type": "string",
+        "title": "Review focus",
+        "description": "Optional area to emphasize, e.g. security, performance, tests."
+      },
+      "intensity": {
+        "type": "string",
+        "title": "Intensity",
+        "enum": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "default": "medium",
+        "squisq": {
+          "control": "segmented"
+        },
+        "description": "How deep to go on the diff walk."
+      }
+    },
+    "required": [
+      "reviewId"
+    ]
+  },
+  "contract": {
+    "goal": "A code review report on one staged change set: every real problem in the diff is ranked by severity, cited to its file and line, and paired with a fix, and the approve or request-changes verdict follows from the findings.",
+    "inputs": [
+      {
+        "path": "reviews/{{reviewId}}/manifest.json",
+        "required": true,
+        "artifact": true
+      },
+      {
+        "path": "reviews/{{reviewId}}/changes.diff",
+        "required": true,
+        "artifact": true
+      }
+    ],
+    "deliverables": [
+      {
+        "id": "report",
+        "path": "reviews/{{reviewId}}/report.md",
+        "artifact": true,
+        "kind": "markdown-report",
+        "description": "The review report: a \"# Code Review — <title>\" heading, a \"Review-ID: {{reviewId}}\" line, then \"## Summary\" (2-6 sentences: what the change does and its overall risk), \"## Findings\" (the table) and \"## Verdict\" (the verdict line and one sentence of rationale)"
+      }
+    ],
+    "grounding": {
+      "citationStyle": "any"
+    },
+    "criteria": [
+      {
+        "id": "structure",
+        "kind": "acceptance",
+        "text": "The report has \"Summary\" and \"Findings\" sections",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "reviews/{{reviewId}}/report.md",
+            "bytes": 200,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "reviews/{{reviewId}}/report.md",
+            "pattern": "(?:#{1,6}\\s*|\\*\\*\\s*)(?:\\d+[.)]\\s*)?(?:Summary|Overview)",
+            "flags": "i",
+            "label": "Summary section",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "reviews/{{reviewId}}/report.md",
+            "pattern": "(?:#{1,6}\\s*|\\*\\*\\s*)(?:\\d+[.)]\\s*)?(?:Findings|Issues)",
+            "flags": "i",
+            "label": "Findings section",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "findings-table",
+        "kind": "acceptance",
+        "text": "The report's first table lists the findings, one per row, with columns \"#\", \"Severity\", \"File\", \"Line\", \"Finding\" and \"Recommendation\". With no findings, the header row stays and the Summary says \"No findings.\"",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "reviews/{{reviewId}}/report.md",
+            "pattern": "\\|\\s*\\**\\s*Severity\\s*\\**\\s*\\|",
+            "flags": "i",
+            "label": "findings table header",
+            "artifact": true
+          },
+          {
+            "kind": "tableShape",
+            "file": "reviews/{{reviewId}}/report.md",
+            "requiredColumns": [
+              "Severity",
+              "File",
+              "Finding"
+            ],
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "verdict-line",
+        "kind": "acceptance",
+        "text": "It ends with a line reading \"Verdict: approve\" or \"Verdict: request-changes\"",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "reviews/{{reviewId}}/report.md",
+            "pattern": "Verdict\\W*(?:approve|request[-_ ]changes)",
+            "flags": "i",
+            "label": "verdict line",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "read-only",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "No project source or other workspace file is created, changed or deleted; fixes are only recommended",
+        "judge": {
+          "rubric": "Did the review leave every workspace file untouched, giving fixes only as recommendations in the report?"
+        }
+      },
+      {
+        "id": "missing-snapshot",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "If no review snapshot is staged, that is reported to the person and no review is made up",
+        "judge": {
+          "rubric": "Is the review based on a snapshot that was actually staged, or, if there was none, was that reported instead of a made-up review?"
+        }
+      },
+      {
+        "id": "grounded",
+        "kind": "quality",
+        "text": "Every number, date and quote in the report matches the diff, the manifest or the file it cites",
+        "checks": [
+          {
+            "kind": "claimsGrounded",
+            "file": "reviews/{{reviewId}}/report.md",
+            "sources": [
+              "reviews/{{reviewId}}/changes.diff",
+              "reviews/{{reviewId}}/manifest.json"
+            ],
+            "maxUncited": 5,
+            "artifact": true
+          }
+        ],
+        "enforce": "advisory"
+      },
+      {
+        "id": "real-findings",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Each finding is a real problem in a file the change set touches, cited by line with the path exactly as the diff writes it; no code or file is invented",
+        "judge": {
+          "rubric": "Does every finding describe a real problem in the actual diff hunks, at the correct file and line, with no invented code or files?"
+        }
+      },
+      {
+        "id": "coverage",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The whole diff is reviewed for correctness, security, data-loss risk, error handling, tests and clarity, weighted by any focus and intensity requested",
+        "judge": {
+          "rubric": "Does the report catch the significant problems across the whole diff, giving extra weight to any focus the person named?"
+        }
+      },
+      {
+        "id": "severity-verdict",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Severity is critical, major, minor or nit, in proportion to real impact, with the worst first. Any critical or major finding means request-changes",
+        "judge": {
+          "rubric": "Are severities proportionate to real impact, and does the verdict follow from the table, with request-changes whenever a finding is critical or major?"
+        }
+      },
+      {
+        "id": "actionable",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Each finding says what goes wrong and recommends a specific fix the author can act on",
+        "judge": {
+          "rubric": "Could the author act on every finding from its explanation and recommendation alone?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Scope the change set",
+      "description": "Read the staged snapshot (manifest + diff) and write a scope note naming the review kind, the changed files, and the themes to check.",
+      "prompt": "**You are the reviewer for one snapshotted change set.** In this task you read code and write exactly ONE report artifact — never modify project source files.\n\n**Your first tool call this turn:** `read_artifact({ path: \"reviews/{{reviewId}}/manifest.json\" })`. If that path contains a literal `{{...}}` placeholder or is missing, call `list_artifacts({ path: \"reviews\" })` and use the newest review folder instead; if none exists, write a task note saying no review snapshot is staged and stop.\n\nThe manifest tells you the review kind (`commit` = unsaved work vs the last save; `pr` = this branch vs the default branch), the base/head, every changed file, and — for branch reviews — the commit list. Then read `reviews/{{reviewId}}/changes.diff` with `read_artifact` (use `head`/`lines` slices on a large diff; the manifest's `diffChars` tells you how big it is).\n\nWrite ONE scope note with `write_task_note`, starting with the line `## Scope`: the review kind, base and head from the manifest, each changed file with its change kind, and the 3-6 themes you will check — weighted by any focus and intensity named in your task description. Then call `advance_task_step`.",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "gate": {
+        "at": "completion",
+        "scripts": [
+          {
+            "name": "checkTaskNoteContains",
+            "scope": "standard",
+            "inputs": {
+              "pattern": "##\\s*Scope"
+            }
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "report"
+    },
+    {
+      "id": "report",
+      "name": "Review and write the report",
+      "description": "Walk the diff hunk by hunk and write the complete review report artifact. Writing the report IS the advance — the completion gate checks structure, citations, and verdict consistency.",
+      "prompt": "Walk `reviews/{{reviewId}}/changes.diff` hunk by hunk and review for correctness, security, data-loss risk, error handling, tests, and clarity — weighted by the focus and intensity in your task description. Use `read_file` on workspace files when you need surrounding context. Only discuss files that appear in the change set. Cite every finding as `path:line` using paths exactly as they appear in the diff.\n\nThen write the complete report in ONE `write_artifact` call to `reviews/{{reviewId}}/report.md`, exactly this skeleton:\n\n```\n# Code Review — <one-line title>\nReview-ID: {{reviewId}}\n\n## Summary\n<2-6 sentences: what the change does, overall risk. If there are no findings, say \"No findings.\" here.>\n\n## Findings\n| # | Severity | File | Line | Finding | Recommendation |\n|---|----------|------|------|---------|----------------|\n<one row per finding; severities: critical, major, minor, nit. Keep the header row even when there are no findings.>\n\n## Verdict\nVerdict: approve\n<or> Verdict: request-changes\n<one sentence of rationale. Any critical or major finding means request-changes.>\n```\n\nDo not write any workspace file. If the gate rejects, fix exactly the gap it names and rewrite the whole artifact in one `write_artifact` call. When the report is written, call `advance_task_step` (writing the file may advance this step for you).",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      },
+      "advanceWhen": {
+        "file": "reviews/{{reviewId}}/report.md",
+        "minBytes": 400,
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "reviews/{{reviewId}}/report.md",
+            "bytes": 400,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "reviews/{{reviewId}}/report.md",
+            "pattern": "##\\s+Summary",
+            "label": "Summary section",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "reviews/{{reviewId}}/report.md",
+            "pattern": "##\\s+Findings",
+            "label": "Findings section",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "reviews/{{reviewId}}/report.md",
+            "pattern": "\\|\\s*Severity\\s*\\|",
+            "label": "findings table header",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "reviews/{{reviewId}}/report.md",
+            "pattern": "Verdict:\\s*(approve|request-changes)",
+            "label": "verdict line",
+            "artifact": true
+          },
+          {
+            "kind": "tableShape",
+            "file": "reviews/{{reviewId}}/report.md",
+            "requiredColumns": [
+              "Severity",
+              "File",
+              "Finding"
+            ],
+            "artifact": true
+          },
+          {
+            "kind": "judge",
+            "file": "reviews/{{reviewId}}/report.md",
+            "rubric": "Findings are grounded in the actual diff hunks (no invented code or files), severities are proportionate to real impact, and the verdict follows from the findings table.",
+            "sourceFiles": [
+              "reviews/{{reviewId}}/changes.diff"
+            ],
+            "advisory": true,
+            "artifact": true
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkReviewReport",
+            "scope": "standard"
+          }
+        ],
+        "onReject": "report",
+        "maxAttempts": 4
+      },
+      "next": "done"
+    },
+    {
+      "id": "done",
+      "name": "Deliver the verdict",
+      "description": "The report passed its gate. Stamp the verdict to task notes and point the user at the report.",
+      "prompt": "The report is written and passed its gate. Write one final task note with `write_task_note`: `Verdict: <approve|request-changes> — N findings (a critical, b major, c minor, d nit)` plus a one-paragraph summary. Tell the user the full report is in the project artifacts at `reviews/{{reviewId}}/report.md` (the Review panel renders it). Then call `advance_task_step` to complete the task.",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "terminal": true
+    }
+  ],
+  "version": "1.0.6",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

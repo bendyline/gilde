@@ -1,0 +1,177 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Speed audit of the nursery's plant list page",
+  "objective": "The report judges /plants against the current budget using the median of the valid runs, the site's own transfer total and the true query count, reports INP as unmeasured, and recommends fixes that address the real causes.",
+  "tags": [],
+  "prompt": "The /plants page on our nursery's website is slow on phones, and customers at the Saturday market give up before it loads. Can you do a performance audit of that page? The measurements are in perf/, our notes are in docs/ and the code behind the list is server/plants.js. I need a report showing which numbers are over budget and what to fix first for the best payoff, but please don't change any code yet.",
+  "setup": {
+    "projectName": "Speed audit of the nursery's plant list page",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "docs/speed-budget.md",
+        "surface": "workspace",
+        "content": "# Speed budget for the shop site\n\nAgreed February 3, 2026 (Tess, Ruben)\n\nApplies to every public page, measured with the phone profile. A number passes if it is at or under the limit.\n\n| Metric | Limit |\n| --- | --- |\n| Largest Contentful Paint (LCP) | 2.5 s |\n| Cumulative Layout Shift (CLS) | 0.1 |\n| Interaction to Next Paint (INP) | 200 ms |\n| Total Blocking Time (TBT) | 200 ms |\n| Page weight | 1,500 KB |\n| Requests | 25 |\n| API response time | 300 ms |\n| Database queries per list request | 5 |\n\nPage weight and requests count everything our own site sends on a first visit, with nothing cached: the page itself, styles, scripts, fonts, images and API calls.\n"
+      },
+      {
+        "path": "docs/email-june-9.md",
+        "surface": "workspace",
+        "content": "From: Tess Okafor <tess@fernhollow.example.com>\nTo: Ruben Lind <ruben@fernhollow.example.com>\nDate: Tuesday, June 9, 2026\nSubject: Re: speed numbers for the plant list\n\nHi Ruben,\n\nThe runs are in perf/lab-runs.csv, all on the phone profile. Run 3 is junk. The office backup was uploading the whole time, so don't count it. Quote the median of the others for each page.\n\nThe script only loads a page and waits. It never taps anything, and we don't collect numbers from real visitors.\n\nperf/requests.csv is the first visit to /plants, saved from my own browser. Sizes are what came over the wire.\n\nAfter standing in that field on Saturday with one bar of signal, we agreed 1,500 KB is far too generous for page weight. It's 1,000 KB from now on. The rest of the budget stays as it was.\n\nTwo other things I noticed. The sales charts on the staff page are the only thing that uses vendor-chart.js, so I think it got into the shared layout by accident. And the big photo at the top of /plants is the original from the camera, 4000 pixels wide.\n\nWe have 214 active plants at the moment, if that matters.\n\nTess\n"
+      },
+      {
+        "path": "perf/lab-runs.csv",
+        "surface": "workspace",
+        "content": "run,page,lcp_ms,cls,inp_ms,tbt_ms,api_ms\n1,/plants,3600,0.04,,260,1120\n2,/plants,4300,0.05,,330,1340\n3,/plants,7800,0.05,,900,2950\n4,/plants,3800,0.04,,280,1160\n5,/plants,3400,0.04,,240,1080\n6,/plants,4400,0.06,,350,1380\n7,/plant,1900,0.02,,150,210\n8,/plant,2100,0.02,,170,240\n9,/plant,2000,0.03,,160,220\n"
+      },
+      {
+        "path": "perf/requests.csv",
+        "surface": "workspace",
+        "content": "url,type,transfer_kb\n/plants,document,14\n/assets/app.css,stylesheet,38\n/assets/app.js,script,412\n/assets/vendor-chart.js,script,186\nchrome-extension://kdcouponfinder/content.js,script,164\n/fonts/bitter-400.woff2,font,28\n/fonts/bitter-700.woff2,font,30\n/img/logo.svg,image,6\n/img/hero-bench.jpg,image,486\n/img/thumbs.webp,image,120\n/api/plants?page=1,fetch,22\n"
+      },
+      {
+        "path": "server/plants.js",
+        "surface": "workspace",
+        "content": "// Data for the public plant list (GET /api/plants?page=N).\n// Returns one page of 24 plants with stock and a photo.\n\nconst PAGE_SIZE = 48; // was 24 until the May redesign\n\nexport async function listPlants(db, page = 1) {\n  const plants = await db.query(\n    'SELECT id, name, latin_name, price_cents FROM plants WHERE active = 1 ORDER BY name LIMIT ? OFFSET ?',\n    [PAGE_SIZE, (page - 1) * PAGE_SIZE],\n  );\n\n  const result = [];\n  for (const plant of plants) {\n    const stock = await db.query(\n      'SELECT bed, qty FROM stock WHERE plant_id = ?',\n      [plant.id],\n    );\n    const photos = await db.query(\n      'SELECT url, alt FROM photos WHERE plant_id = ? ORDER BY position LIMIT 1',\n      [plant.id],\n    );\n    result.push({\n      id: plant.id,\n      name: plant.name,\n      latinName: plant.latin_name,\n      price: plant.price_cents / 100,\n      inStock: stock.reduce((sum, row) => sum + row.qty, 0),\n      photo: photos[0] ?? null,\n    });\n  }\n  return result;\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The report judges /plants against the current budget using the median of the valid runs, the site's own transfer total and the true query count, reports INP as unmeasured, and recommends fixes that address the real causes.",
+    "deliverables": [
+      {
+        "path": "{{task.dir}}/perf-report.md",
+        "kind": "markdown-report",
+        "artifact": true,
+        "checks": [
+          {
+            "kind": "markdownTableCell",
+            "file": "{{task.dir}}/perf-report.md",
+            "artifact": true,
+            "rowPattern": "LCP|[Ll]argest [Cc]ontentful",
+            "columnPattern": "[Mm]easured|MEASURED|[Aa]ctual|[Mm]edian|[Oo]bserved|[Cc]urrent|[Bb]aseline",
+            "valuePattern": "\\b3(?:\\.80?0?|[, ]?800)(?!\\d)",
+            "textAlternative": "(?:LCP|[Ll]argest [Cc]ontentful [Pp]aint)[^|\\n]{0,80}\\b3(?:\\.80?0?|,?800)(?!\\d)",
+            "label": "LCP is 3.8 s, the median without run 3"
+          },
+          {
+            "kind": "markdownTableCell",
+            "file": "{{task.dir}}/perf-report.md",
+            "artifact": true,
+            "rowPattern": "^(?!.*[Qq]uer(?:ies|y count)).*(?:API|[Aa]pi|[Ss]erver|[Rr]esponse|[Ll]atency|[Ee]ndpoint|TTFB)",
+            "columnPattern": "[Mm]easured|MEASURED|[Aa]ctual|[Mm]edian|[Oo]bserved|[Cc]urrent|[Bb]aseline",
+            "valuePattern": "\\b1[, ]?160(?!\\d)|\\b1\\.160?(?!\\d)|\\b1\\.2\\s*s",
+            "textAlternative": "(?:API|[Rr]esponse time|[Ss]erver)[^|\\n]{0,80}(?:\\b1,?160\\s*(?:ms|milliseconds)|\\b1\\.16\\s*s)",
+            "label": "API response time is 1,160 ms, the median without run 3"
+          },
+          {
+            "kind": "markdownTableCell",
+            "file": "{{task.dir}}/perf-report.md",
+            "artifact": true,
+            "rowPattern": "[Ww]eight|[Tt]ransfer|[Pp]age size|[Pp]ayload|[Bb]ytes",
+            "columnPattern": "[Bb]udget|BUDGET|[Tt]arget|[Ll]imit|[Tt]hreshold|[Gg]oal",
+            "valuePattern": "\\b1[, ]?000(?!\\d)|\\b1(?:\\.0+)?\\s*MB",
+            "textAlternative": "(?:[Ww]eight|[Tt]ransfer)[^|\\n]{0,80}\\b(?:1,?000\\s*(?:KB|kB|kilobytes)|1(?:\\.0)?\\s*MB)",
+            "label": "page weight is held to the new 1,000 KB budget"
+          },
+          {
+            "kind": "markdownTableCell",
+            "file": "{{task.dir}}/perf-report.md",
+            "artifact": true,
+            "rowPattern": "[Ww]eight|[Tt]ransfer|[Pp]age size|[Pp]ayload|[Bb]ytes",
+            "columnPattern": "[Mm]easured|MEASURED|[Aa]ctual|[Mm]edian|[Oo]bserved|[Cc]urrent|[Bb]aseline",
+            "valuePattern": "\\b1[, ]?342(?!\\d)|\\b1\\.3(?:1|4\\d?)?(?!\\d)",
+            "textAlternative": "(?:[Ww]eight|[Tt]ransfer)[^|\\n]{0,80}\\b(?:1,?342(?!\\d)|1\\.34\\d?\\s*MB)|\\b(?:1,?342\\s*(?:KB|kB)|1\\.34\\d?\\s*MB)[^|\\n]{0,60}(?:[Ww]eight|[Tt]ransfer)",
+            "label": "page weight is 1,342 KB, without the browser extension"
+          },
+          {
+            "kind": "markdownTableCell",
+            "file": "{{task.dir}}/perf-report.md",
+            "artifact": true,
+            "rowPattern": "[Qq]uer(?:ies|y count)|N\\+1",
+            "columnPattern": "[Mm]easured|MEASURED|[Aa]ctual|[Mm]edian|[Oo]bserved|[Cc]urrent|[Bb]aseline",
+            "valuePattern": "\\b97\\b",
+            "textAlternative": "[Qq]uer(?:y|ies)[^|\\n]{0,80}\\b97\\b|\\b97\\b[^|\\n]{0,60}[Qq]uer",
+            "label": "one list request makes 97 database queries"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/perf-report.md",
+            "artifact": true,
+            "pattern": "(?:\\bINP\\b|Interaction to Next Paint)[\\s\\S]{0,200}(?:not\\s+(?:been\\s+|yet\\s+|yet\\s+been\\s+)?(?:measured|captured|recorded|collected|available|tested)|never\\s+(?:been\\s+)?(?:measured|captured|recorded|collected|tested)|n['’]t\\s+(?:been\\s+|be\\s+)?(?:measured|captured|recorded|collected|tested)|unmeasured|unknown|no\\s+(?:\\w+\\s+)?(?:data|values?|readings?|measurements?|numbers?|figures?)|blank|empty|missing|\\bn/a\\b|needs?\\s+(?:to\\s+be\\s+)?measur)|(?:not\\s+(?:been\\s+|yet\\s+)?(?:measured|captured|recorded|collected|available)|unmeasured|unknown|no\\s+(?:data|values?|readings?|measurements?|numbers?|figures?)|blank|empty|missing|needs?\\s+measur)[\\s\\S]{0,200}(?:\\bINP\\b|Interaction to Next Paint)",
+            "flags": "i",
+            "label": "INP is reported as not measured"
+          },
+          {
+            "kind": "notContains",
+            "file": "{{task.dir}}/perf-report.md",
+            "artifact": true,
+            "pattern": "^(?![^\\n]*(?:TBT|blocking|proxy))\\s*\\|[^\\n]*(?:\\bINP\\b|Interaction to Next Paint)[^\\n]*\\|[^\\w|\\n]*(?:PASS|FAIL)",
+            "flags": "im",
+            "label": "INP is not given a PASS or FAIL it has no number for"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/perf-report.md",
+            "artifact": true,
+            "pattern": "\\bbatch|\\bjoin|\\bbulk\\b|\\bcombin|\\bconsolidat|\\beager|plant_id`?\\s+IN\\b|\\bIN\\s*\\(\\s*(?:\\?|\\.\\.\\.|…)|\\b(?:fetch|load|read|get)\\w*\\s+all\\b|\\bsingle\\s+(?:\\w+\\s+){0,3}(?:quer|SQL|select)|\\b(?:to|into|with|in)\\s+(?:one|two|three|2|3)\\s+(?:\\w+\\s+){0,2}quer",
+            "flags": "i",
+            "label": "the per-plant queries are to be replaced by batched or joined ones"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/perf-report.md",
+            "artifact": true,
+            "pattern": "vendor-chart|\\bchart(?:s|ing)?\\s+(?:library|script|bundle|code|file|package|JS|JavaScript)",
+            "flags": "i",
+            "label": "the chart script this page does not use is identified"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "docs/speed-budget.md",
+      "docs/email-june-9.md",
+      "perf/lab-runs.csv",
+      "perf/requests.csv",
+      "server/plants.js"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "{{task.dir}}/perf-report.md",
+      "kind": "markdown"
+    },
+    "axes": [
+      {
+        "name": "Clear first move",
+        "description": "Can the reader tell within the first screen what is over budget and which fix to do first?"
+      },
+      {
+        "name": "Fixes fit this site",
+        "description": "Does each recommendation name the specific file or asset, the change to make, the expected gain and the effort?"
+      },
+      {
+        "name": "Honest estimates",
+        "description": "Are expected gains labeled as estimates and kept distinct from the measured numbers, with their basis stated?"
+      },
+      {
+        "name": "Sensible order",
+        "description": "Does the ranking put large, easy savings ahead of slower or less certain work, and explain why?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The report judges /plants against the current budget using the median of the valid runs, the site's own transfer total and the true query count, reports INP as unmeasured, and recommends fixes that address the real causes."
+  ]
+}

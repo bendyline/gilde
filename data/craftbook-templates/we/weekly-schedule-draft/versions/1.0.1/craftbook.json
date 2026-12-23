@@ -1,0 +1,365 @@
+{
+  "id": "weekly-schedule-draft",
+  "name": "Weekly Schedule Draft",
+  "description": "Draft a week's shift schedule from the roster: every open spot filled from who is available, hours kept inside the limits the business set, the spots nobody can take named plainly, and the whole week left for a person to approve. Use each week before the schedule goes up, or after availability changes.",
+  "entryStepId": "needs",
+  "triggers": [
+    "draft the schedule",
+    "weekly schedule",
+    "draft next week",
+    "make the roster",
+    "schedule draft"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "week": {
+        "type": "string",
+        "title": "Which week?",
+        "description": "Any date in the week to draft (YYYY-MM-DD), or 'next week'.",
+        "default": "next week",
+        "fromMessage": true
+      },
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "A shift schedule for {{week}} drafted from the roster: every open spot filled where someone fits every rule the business set, every spot nobody can take named with the reason, and the week left as a proposal for a person to approve.",
+    "inputs": [
+      {
+        "path": "staff.json",
+        "required": true
+      },
+      {
+        "path": "shifts.json",
+        "required": true
+      },
+      {
+        "path": "availability.json",
+        "required": true
+      },
+      {
+        "path": "rules.json",
+        "required": true
+      }
+    ],
+    "deliverables": [
+      {
+        "id": "schedule",
+        "path": "{{workPath}}/schedule.md",
+        "artifact": true,
+        "kind": "markdown-doc",
+        "description": "The week's draft: a section per day with each shift's time, role and names, then \"Hours\", \"Still open\" and a closing approval line. If the week has no shifts, start it from the week before with `copy_week` when available."
+      }
+    ],
+    "criteria": [
+      {
+        "id": "schedule-written",
+        "kind": "acceptance",
+        "text": "The schedule is a full document organized under headings",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/schedule.md",
+            "bytes": 200,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/schedule.md",
+            "pattern": "(?:^|\\n)\\s*(?:#{1,6}\\s+|\\*\\*)\\S",
+            "flags": "i",
+            "label": "at least one markdown heading",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "hours-section",
+        "kind": "acceptance",
+        "text": "An \"Hours\" section has a table of each person's total for the week against their limit (their own, else the business's)",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/schedule.md",
+            "pattern": "(?:^|\\n)\\s*(?:#{1,6}\\s+|\\*\\*)[^\\n]*\\bhours\\b",
+            "flags": "i",
+            "label": "an Hours section",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "still-open-section",
+        "kind": "acceptance",
+        "text": "A \"Still open\" section names every spot nobody can take and why, or says \"None\" when every spot is covered",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/schedule.md",
+            "pattern": "(?:^|\\n)\\s*(?:#{1,6}\\s+|\\*\\*)[^\\n]*(?:still[ -]open|open (?:spot|shift)|unfilled|uncovered|unassigned|not (?:filled|covered))",
+            "flags": "i",
+            "label": "a Still open section",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "left-for-approval",
+        "kind": "acceptance",
+        "text": "It closes by saying this is a proposal for the person to approve on the roster page",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/schedule.md",
+            "pattern": "approv",
+            "flags": "i",
+            "label": "left for the person to approve",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "roster-untouched",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "The roster files are never edited directly: assignments reach the roster only through `assign_shift`, when available, and the week is not approved or published",
+        "judge": {
+          "rubric": "Were the roster files left free of direct edits, with any assignments made only through assign_shift and the week left unapproved and unpublished?"
+        }
+      },
+      {
+        "id": "fits-rules",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Everyone assigned works that role, is available then, has no overlapping shift, and stays inside their hours limit and every rule in rules.json",
+        "judge": {
+          "rubric": "Does every assignment match the person's roles and availability, avoid overlapping shifts, and stay inside their hours limit and every rule in rules.json?"
+        }
+      },
+      {
+        "id": "spots-accounted-for",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Every shift that week appears with its people, and each spot is filled or listed as still open; none is left open if someone fits",
+        "judge": {
+          "rubric": "Is every spot on every shift in the week either filled or listed as still open, with no spot left open that an eligible person could take?"
+        }
+      },
+      {
+        "id": "fair-hours",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Open spots are filled soonest first, and when several people fit, the one with the fewest hours gets the spot",
+        "judge": {
+          "rubric": "Where several people fit an open spot, did it go to the one with the fewest hours at that point, filling the soonest spots first?"
+        }
+      },
+      {
+        "id": "hours-add-up",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Each total in the Hours table equals that person's shifts in the schedule, including those already assigned",
+        "judge": {
+          "rubric": "Does each person's total in the Hours table equal the sum of their shifts in the schedule?"
+        }
+      },
+      {
+        "id": "stated-rules-only",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "It applies only rules the business stated, adding no labor rules of its own, and never gives a person's reason for being unavailable",
+        "judge": {
+          "rubric": "Does the schedule rely only on rules the business stated, and leave out personal reasons for anyone's unavailability?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "needs",
+      "name": "Work out the week",
+      "description": "every shift with its open spots, and everyone with their hours and limits",
+      "prompt": "Work out what {{week}} needs before assigning anyone. Step 1: if roster_status is available, call it with the week's date; either way read staff.json, shifts.json, availability.json and rules.json from the workspace. Step 2: if the week has no shifts and copy_week is available, call it once to start the week from the one before; it keeps only assignments that pass every rule. Step 3: record one row per shift: day, date, time, role, people needed, who is on it, and how many spots are open. Step 4: record one row per person: roles, hours already scheduled that week, their limit (their own, else the business's), and when they are unavailable, without reasons. Write both tables to {{workPath}}/needs.md and call write_task_note with the number of open spots.\n\nThe deliverable `{{workPath}}/needs.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the roster files stay untouched in this step.",
+      "suggestedRole": "Shift Scheduler",
+      "advanceWhen": {
+        "file": "{{workPath}}/needs.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/needs.md",
+            "bytes": 200,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/needs.md",
+            "pattern": "\\|",
+            "label": "the needs are tables",
+            "artifact": true
+          }
+        ],
+        "onReject": "needs",
+        "maxAttempts": 3
+      },
+      "next": "draft",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      }
+    },
+    {
+      "id": "draft",
+      "name": "Draft the schedule",
+      "description": "every open spot filled where someone fits every rule, for the person to approve",
+      "prompt": "Fill the open spots in {{workPath}}/needs.md. Step 1: for each open spot, soonest first, pick someone who works that role, is available then, is not on an overlapping shift, and stays inside their hours limit and every rule in rules.json; when several fit, pick whoever has the fewest hours. If assign_shift is available, call it for each pick: it refuses a pick that breaks a rule and names who is free instead. Step 2: write {{workPath}}/schedule.md: a section per day with each shift's time, role and names; a '## Hours' table with each person's total against their limit; a '## Still open' section naming every spot nobody can take and why (write 'None' when every spot is covered); and a closing line that this is a proposal for the person to approve on the roster page. Apply only the rules the business stated; never add labor rules of your own.\n\nThe deliverable `{{workPath}}/schedule.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; assignments reach the roster only through assign_shift.\n\nIf the task notes hold a review of an earlier pass, fix exactly the gaps it names and keep everything that already passed.",
+      "suggestedRole": "Shift Scheduler",
+      "advanceWhen": {
+        "file": "{{workPath}}/schedule.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/schedule.md",
+            "bytes": 400,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/schedule.md",
+            "pattern": "(?:^|\\n)#{1,3}\\s+\\S",
+            "flags": "i",
+            "label": "at least one markdown heading",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/schedule.md",
+            "pattern": "(?:^|\\n)#{1,3}\\s+Hours",
+            "flags": "i",
+            "label": "an Hours section",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/schedule.md",
+            "pattern": "(?:^|\\n)#{1,3}\\s+Still open",
+            "flags": "i",
+            "label": "a Still open section",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/schedule.md",
+            "pattern": "approv",
+            "flags": "i",
+            "label": "left for the person to approve",
+            "artifact": true
+          }
+        ],
+        "onReject": "draft",
+        "maxAttempts": 4
+      },
+      "next": "finish",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      }
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "Stamp a short summary and report DONE.",
+      "prompt": "The schedule is drafted. Write a one-paragraph DONE summary to task notes via `write_task_note`: the schedule path, how many spots were filled and how many are still open, and that the week waits for the person to approve it. Then report DONE.",
+      "suggestedRole": "Shift Scheduler",
+      "terminal": true,
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write",
+          "artifacts"
+        ],
+        "outputMedium": "task-note"
+      }
+    }
+  ],
+  "version": "1.0.1",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

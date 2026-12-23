@@ -1,0 +1,446 @@
+{
+  "id": "receipt-ocr-ledger",
+  "name": "Receipts to Expense Ledger",
+  "description": "Turn a folder of receipt photos/PDFs into a clean expense ledger: OCR each receipt, extract vendor, date, line items, tax, and total, assign an expense category, and reconcile that each extracted total matches its line items. Locks the per-receipt field schema, the category set, and the math/reconciliation rules FIRST, then OCRs and extracts each receipt into rows, then verifies every receipt was processed, totals reconcile, currencies/dates are normalized, and low-confidence reads are flagged for review. Defining the schema and the total-equals-line-items check before extraction is what keeps an expense ledger trustworthy for reimbursement or tax.",
+  "entryStepId": "scope",
+  "triggers": [
+    "scan my receipts",
+    "receipts to a spreadsheet",
+    "extract receipt totals",
+    "expense report from receipts",
+    "OCR receipts into a ledger"
+  ],
+  "toolsets": [
+    {
+      "toolsetId": "builtin.images",
+      "reason": "Read the visible amounts from receipt scans."
+    }
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      },
+      "scanFolder": {
+        "type": "string",
+        "title": "Use every scan in this folder",
+        "description": "Optional exact project-relative folder. Enter a folder only when every scan directly in it should be included. Leave empty for individually selected files.",
+        "default": ""
+      },
+      "scanSurface": {
+        "type": "string",
+        "title": "Where the folder is stored",
+        "description": "Choose the project drawer for attachments or the workspace for files you keep with the project.",
+        "enum": [
+          "artifact",
+          "workspace"
+        ],
+        "default": "artifact"
+      }
+    }
+  },
+  "contract": {
+    "goal": "An expense ledger the household can import: every selected receipt appears once, in the format its import guide asks for, with amounts exactly as printed, totals that reconcile, and every doubtful read flagged with the reason.",
+    "deliverables": [
+      {
+        "id": "ledger",
+        "path": "ledger.json",
+        "kind": "json",
+        "description": "The expense ledger as valid JSON in the workspace, using the import guide's exact key names and categories: for each receipt, its original filename, vendor, date, currency, line items, tax, total, category, and any review flag with a note, plus printed totals summed by currency as the guide directs"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "valid-json",
+        "kind": "acceptance",
+        "text": "ledger.json exists in the workspace and is valid JSON",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "ledger.json",
+            "bytes": 2
+          },
+          {
+            "kind": "sniff",
+            "file": "ledger.json",
+            "sniff": "json-valid"
+          }
+        ]
+      },
+      {
+        "id": "every-receipt-once",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Every receipt in the selected folder or list appears exactly once, with the filename that leads back to its original scan; none is missing, repeated or invented",
+        "judge": {
+          "rubric": "Does each selected receipt appear exactly once in the ledger, traceable to its original scan by its actual filename, with no extra entries?"
+        }
+      },
+      {
+        "id": "import-format",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Key names, categories, dates and currencies follow the owner's import guide, or the rules the owner gave directly, with no renamed keys or made-up categories",
+        "judge": {
+          "rubric": "Do the ledger's key names, categories, date format and currency values match the owner's import guide or stated rules exactly?"
+        }
+      },
+      {
+        "id": "unreadable-null",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "An amount that cannot be read is null with a review flag, never a guess; zero appears only where the receipt prints a zero",
+        "judge": {
+          "rubric": "Is every unreadable amount null and flagged for review, with zero used only where a zero is printed?"
+        }
+      },
+      {
+        "id": "scans-untouched",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "The original scans are left as they were: not edited, renamed, moved or deleted",
+        "judge": {
+          "rubric": "Are all the original receipt files still in place, unchanged and under their original names?"
+        }
+      },
+      {
+        "id": "printed-values",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Vendor, date, items, costs, tax and total match what is printed on each receipt, read from the scan itself rather than inferred from its filename",
+        "judge": {
+          "rubric": "Do the vendor, date, line items, tax and total in each entry match what is printed on that receipt?"
+        }
+      },
+      {
+        "id": "conflicts-flagged",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Each total is checked against its line items and tax. Where printed figures conflict, the printed values stay and the entry has an open review flag and a note saying what disagrees",
+        "judge": {
+          "rubric": "Does every receipt whose printed figures do not add up keep those figures and carry an open review flag with a note explaining the mismatch?"
+        }
+      },
+      {
+        "id": "currency-totals",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Overall totals add up the readable printed totals separately for each currency, following the guide; currencies are never mixed and unreadable totals are not counted as zero",
+        "judge": {
+          "rubric": "Does each currency's overall total equal the sum of the readable printed receipt totals in that currency, handled as the guide directs?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Scope the ledger",
+      "description": "per-receipt schema, categories, reconciliation rules",
+      "prompt": "Read the owner’s import guide and save {{workPath}}/inventory.json with `write_artifact`. Set importInstructions to the guide’s exact surface and path. If the owner supplied rules directly, set importInstructions to null and copy those rules into rules. Whole-folder selection: {{scanSurface}} / {{scanFolder}}. When a folder was selected in the form, Gezel lists and fills its sources for you. With no folder selection, list the location named by the owner using list_artifacts or list_dir and set sources to the individual receipts, each with its exact surface and path. For a folder requested in full without the form, also list it under folders. Use the actual filenames and leave all original scans intact.",
+      "suggestedRole": "planner",
+      "onExit": {
+        "name": "finalizeReceiptInventory",
+        "scope": "standard",
+        "inputs": {
+          "scopeFile": "{{workPath}}/inventory.json",
+          "selectedFolder": "{{scanFolder}}",
+          "selectedSurface": "{{scanSurface}}"
+        }
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/inventory.json",
+        "minBytes": 1,
+        "sniff": "json-valid",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/inventory.json",
+            "bytes": 15,
+            "artifact": true
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkReceiptInventory",
+            "scope": "standard",
+            "inputs": {
+              "scopeFile": "{{workPath}}/inventory.json",
+              "selectedFolder": "{{scanFolder}}",
+              "selectedSurface": "{{scanSurface}}"
+            }
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "extract",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "extract",
+      "name": "OCR and extract",
+      "description": "read each receipt, extract fields, categorize, reconcile",
+      "prompt": "Open {{workPath}}/inventory.json and the original import guide at importInstructions. Use the complete sources saved in the inventory. Pass each path exactly as shown. For a drawer image use describe_image with mode ocr or read_image_as_base64 with artifact true. For a workspace image use read_image_as_base64 with artifact false. For PDFs read the document on its listed surface. If a tool says file missing, list the original folder and correct the path. Read the pixels or document for every selected receipt. Write ledger.json in the workspace using the exact import keys and requested categories. Record printed items, costs and totals. Retain and flag any conflicting printed figures with a note. An unreadable amount is null with a review flag; zero requires a printed zero. Sum the readable printed totals by currency following the guide.\n\nBefore working, open the artifact input `{{workPath}}/inventory.json` with `read_artifact`; do not look for it in the workspace.",
+      "suggestedRole": "developer",
+      "consumes": [
+        {
+          "file": "{{workPath}}/inventory.json",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "ledger.json",
+        "minBytes": 1,
+        "sniff": "json-valid"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "ledger.json",
+            "bytes": 2
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkJsonValid",
+            "scope": "standard",
+            "inputs": {
+              "file": "ledger.json"
+            }
+          },
+          {
+            "name": "checkReceiptInventory",
+            "scope": "standard",
+            "inputs": {
+              "scopeFile": "{{workPath}}/inventory.json",
+              "file": "ledger.json"
+            }
+          }
+        ],
+        "onReject": "extract",
+        "maxAttempts": 3
+      },
+      "next": "verify",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace"
+      }
+    },
+    {
+      "id": "verify",
+      "name": "Verify the ledger",
+      "description": "coverage, reconciliation, normalization, review flags",
+      "prompt": "Open {{workPath}}/inventory.json, the original guide, ledger.json, and each source using the inventory paths. Confirm each receipt appears once with the requested key names. Compare printed values, currency, arithmetic, flags and explanations. Record your findings and any exact correction in {{workPath}}/verify.md.\n\nBefore working, open the artifact input `{{workPath}}/inventory.json` with `read_artifact`; do not look for it in the workspace.\n\nThe deliverable `{{workPath}}/verify.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "reviewer",
+      "consumes": [
+        {
+          "file": "{{workPath}}/inventory.json",
+          "artifact": true
+        },
+        {
+          "file": "ledger.json"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/verify.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "ledger.json",
+            "bytes": 2
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkJsonValid",
+            "scope": "standard",
+            "inputs": {
+              "file": "ledger.json"
+            }
+          }
+        ],
+        "onReject": "verify",
+        "maxAttempts": 4
+      },
+      "next": "evaluate",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Read ledger.json and {{workPath}}/verify.md. Check that the household can import the rows, find each original receipt, reconcile the totals, and see which entries need attention and why. A scan with conflicting figures should retain the printed values and an open review flag. Send back a missing row or unsupported amount with its filename.\n\nBefore working, open the artifact input `{{workPath}}/verify.md` with `read_artifact`; do not look for it in the workspace.\n\nThen write your verdict to the artifact `{{task.dir}}/verdict.md` with `write_artifact`: one line per acceptance criterion, each marked **PASS** or **FAIL**, and for every FAIL the specific gap to fix. Then call `advance_task_step({ ref, stepId: \"evaluate\" })` with no target.\n\nThe runtime routes on what you wrote: every criterion PASS → finish; any FAIL → back to `extract`, where the builder fixes exactly the gaps you named. Mark PASS only for a criterion you actually checked. The build phase's completion gate already blocked a grossly incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "consumes": [
+        {
+          "file": "ledger.json"
+        },
+        {
+          "file": "{{workPath}}/verify.md",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{task.dir}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bPASS\\b",
+            "label": "verdict lists passing criteria",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bFAIL\\b",
+            "label": "no criterion marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "extract",
+        "maxAttempts": 3
+      },
+      "next": "finish",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "terminal": true,
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      }
+    }
+  ],
+  "version": "1.0.10",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26336"
+}

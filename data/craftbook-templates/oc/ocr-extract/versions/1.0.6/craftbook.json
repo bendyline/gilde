@@ -1,0 +1,390 @@
+{
+  "id": "ocr-extract",
+  "name": "OCR a Folder of Scans",
+  "description": "Extract the text from a folder of scanned documents or photographed pages into clean, structured text — preserving reading order, paragraph breaks, and per-file provenance — then verify the extraction against the source images. Scope FIRST the languages, output structure (one file per scan vs a combined doc), and how to handle tables/columns/low-confidence regions, because OCR quality is dominated by handling layout and flagging uncertainty; then run extraction and verify a sample reads correctly. Covers OCR, text extraction, scanned documents, digitizing paper, receipt/invoice text, and image-to-text.",
+  "entryStepId": "scope",
+  "triggers": [
+    "ocr a folder of scans",
+    "extract text from images",
+    "digitize scanned documents",
+    "image to text",
+    "read text from photos"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "Every scan in the folder becomes clean, readable text that matches its page: accurate wording, original reading order, paragraphs and tables intact, each block traceable to its source file, and uncertain text flagged instead of guessed.",
+    "deliverables": [
+      {
+        "id": "extracted-text",
+        "path": "out/extracted-text.md",
+        "kind": "markdown-doc",
+        "description": "The extracted text: every scan under a heading that names its source file. Read each page with a real OCR engine (Tesseract) or by viewing the image directly. Separate files per scan, if asked for, sit beside it in out/."
+      }
+    ],
+    "criteria": [
+      {
+        "id": "text-written",
+        "kind": "acceptance",
+        "text": "The extracted text is saved in out/extracted-text.md, with each scan under a Markdown heading that names its file",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "out/extracted-text.md",
+            "bytes": 40
+          },
+          {
+            "kind": "contains",
+            "file": "out/extracted-text.md",
+            "pattern": "^#{1,6}\\s+\\S",
+            "flags": "m",
+            "label": "a heading for each scan"
+          }
+        ]
+      },
+      {
+        "id": "every-scan",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Every scan in the folder has its text in the output, and the number of scans covered equals the number supplied; a scan that yields no text is named, not skipped",
+        "judge": {
+          "rubric": "Is every scan in the source folder accounted for in the output, with any scan that yielded no text named as such?"
+        }
+      },
+      {
+        "id": "uncertainty-flagged",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Low-confidence or unreadable text is marked where it occurs with one consistent marker, such as [illegible]; it is never silently dropped or filled with invented words",
+        "judge": {
+          "rubric": "Is every unreadable or doubtful region visibly marked in place, with no invented words and no silent gaps?"
+        }
+      },
+      {
+        "id": "provenance",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Each block of text sits under the filename of the scan it came from",
+        "judge": {
+          "rubric": "Can every block of extracted text be traced to the exact scan file it came from?"
+        }
+      },
+      {
+        "id": "accurate",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Compared with the images, the words, names and numbers are correct, in the document's own language, with no garbled characters",
+        "judge": {
+          "rubric": "Comparing 3-4 scans with their extracted text, do the words, names and numbers match the page, with no garbled text?"
+        }
+      },
+      {
+        "id": "reading-order",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Reading order and paragraph breaks follow the page; multi-column pages are read down each column, not across columns",
+        "judge": {
+          "rubric": "Does the text follow the page's reading order and paragraph breaks, with multi-column pages read one column at a time?"
+        }
+      },
+      {
+        "id": "tables-intact",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Tables are kept as Markdown tables or labeled rows, with each value under its own row and column, never collapsed into a single line",
+        "judge": {
+          "rubric": "Is every table in the scans rendered as a table or labeled rows, with values matched to the right row and column? Answer yes if the scans have no tables."
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Scope the extraction",
+      "description": "languages, output structure, layout & confidence rules",
+      "prompt": "1) List the scan folder and note formats and roughly what the pages are (typed, handwritten, mixed, tables). 2) Decide the language(s) for OCR. 3) Lock the output structure: one combined document, `out/extracted-text.md`, with each scan under a heading that names its source file for provenance, plus one .txt/.md per scan beside it in `out/` when the person wants separate files. 4) Decide layout handling — preserve paragraph breaks and reading order, how to render tables (markdown tables or labeled rows), and how to flag low-confidence or unreadable regions (e.g. [illegible]). 5) Write an acceptance-criteria checklist: 'every scan produces an output', 'reading order and paragraph breaks are preserved', 'tables are not scrambled into a single line', 'low-confidence text is flagged not silently dropped', 'output is plain readable text, not garbled'. 6) Record scope + checklist via write_task_note AND to {{workPath}}/scope.md.\n\nThe deliverable `{{workPath}}/scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "planner",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/scope.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "extract"
+    },
+    {
+      "id": "extract",
+      "name": "Extract the text",
+      "description": "OCR each scan into structured text",
+      "prompt": "1) Read scope.md. 2) For each scan, run OCR — prefer a real OCR engine (Tesseract) or the vision capability reading the image directly. 3) Preserve reading order and paragraph structure; for multi-column pages, read column-by-column not left-to-right across columns. 4) Render tables as the agreed structure rather than collapsing them. 5) Flag uncertain text with the agreed marker instead of inventing words. 6) Write the text of every scan to `out/extracted-text.md`, each under a heading that names its source file, and put any separate files the person asked for beside it in `out/`. 7) Keep a running count of scans processed. write_task_note the output location and counts. Good looks like: text a human could read as the original document, with uncertainty honestly flagged.\n\nIf the task notes hold a review of an earlier pass, fix exactly the gaps it names and keep everything that already passed.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "out/extracted-text.md",
+        "minBytes": 1,
+        "sniff": "nonempty"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "out/extracted-text.md",
+            "bytes": 80
+          },
+          {
+            "kind": "sniff",
+            "file": "out/extracted-text.md",
+            "sniff": "nonempty"
+          }
+        ],
+        "onReject": "extract",
+        "maxAttempts": 3
+      },
+      "next": "verify"
+    },
+    {
+      "id": "verify",
+      "name": "Verify the extraction",
+      "description": "check a sample of outputs against the source images",
+      "prompt": "1) Re-read scope.md's checklist. 2) Confirm every scan has its own section in `out/extracted-text.md` (PASS/FAIL). 3) Pick 3-4 scans, open BOTH the image and its extracted text, and compare: is the text accurate, in correct reading order, with paragraphs/tables intact (PASS/FAIL)? 4) Confirm low-confidence regions are flagged, not silently wrong or dropped. 5) Confirm provenance — each block traces to its source file. 6) Write a verification note with PASS/FAIL per criterion and the specific files you checked. On a loop-back the extractor fixes the flagged files. write_task_note the result.\n\nThe deliverable `{{workPath}}/verify.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "consumes": [
+        {
+          "file": "out/extracted-text.md"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/verify.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "out/extracted-text.md",
+            "bytes": 80
+          },
+          {
+            "kind": "sniff",
+            "file": "out/extracted-text.md",
+            "sniff": "nonempty"
+          }
+        ],
+        "onReject": "verify",
+        "maxAttempts": 4
+      },
+      "next": "evaluate"
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "1) Open `out/extracted-text.md` and confirm every scan has its text there (PASS/FAIL). 2) For 3-4 files, open the source image alongside the extracted text and check accuracy, reading order, and that tables/columns are not scrambled (PASS/FAIL). 3) Confirm uncertain text is flagged, not silently dropped or hallucinated. 4) Confirm provenance back to source files. 5) Reconcile verify.md's claims with what you observe. 6) Write PASS/FAIL per criterion. Inaccurate/garbled extraction → loop back to extract.\n\nThen record your verdict — this is the whole point of the loop:\n\n1. If any criterion fails, first write the specific gaps to the task notes with `write_task_note`: which file, which part, and what is missing. The \"Extract the text\" step reads them when it fixes the work.\n2. When you have graded every criterion, write `{{workPath}}/verdict.md` with `write_artifact`. One line per criterion and no preamble: the criterion, its one-line reason, then PASS or FAIL as the last word on the line. Writing verdict.md completes this step.\n\nThe runtime routes on the verdict: every line PASS moves the task to \"Finish\"; any FAIL sends it back to \"Extract the text\" to fix those gaps, and a review that keeps failing pauses the task for the user. Mark a criterion PASS only when it is met. The build phase's completion gate already blocked a grossly-incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "consumes": [
+        {
+          "file": "out/extracted-text.md"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bPASS\\b(?!\\s*/)",
+            "label": "the verdict marks its criteria PASS",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bFAIL\\b(?!\\s*/)",
+            "label": "no criterion is marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "extract",
+        "maxAttempts": 3
+      },
+      "next": "finish"
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "terminal": true
+    }
+  ],
+  "version": "1.0.6",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

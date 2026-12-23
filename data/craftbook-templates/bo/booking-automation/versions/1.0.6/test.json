@@ -1,0 +1,154 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Choir ferry trip booking script",
+  "objective": "The driver books the corrected trip (May 22, Gull Island East, 9:40, 10 adults and 4 children, $256.00 all in), stops before paying unless armed, aborts with the right reason, never pays twice, and has tests that notice when those protections break.",
+  "tags": [
+    "external"
+  ],
+  "prompt": "I need a script that books our choir's ferry trip on the Saltmarsh Ferries site, start to finish, but it must only do a practice run unless I specifically tell it to pay. The trip details are in the trip folder (my notes, the later emails and the people list), and Tobias's handoff.md in there says how he'll call it when he hooks it up to the real site. Put it in booking.py with tests in booking_test.py, and use the practice site in ferry_site.py so nothing real gets booked.",
+  "setup": {
+    "projectName": "Choir ferry trip booking script",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "ferry_site.py",
+        "surface": "workspace",
+        "content": "\"\"\"Practice copy of the Saltmarsh Ferries booking site.\n\nSame calls and pages as the real one, but it only lives in memory: no network,\nno money. Each call submits a form, then the result shows up on page(), a dict\nwith a \"name\". While the site is thinking the name is \"loading\".\n\n  search(from_port, to_port, date)     -> \"sailings\" (\"sailings\": id, departs)\n  choose(sailing_id)                   -> \"passengers\" or \"sold_out\"\n  passengers(lead_name, email, adults, children)\n                                       -> \"extras\" or \"error\" (\"message\")\n  extras(codes)                        -> \"review\" (\"total\", like \"99.00\")\n  pay(card)                            -> \"confirmed\" (\"reference\")\n\npay() is the one that can't be undone.\nmy_bookings(email) returns a list straight away, no page: reference, from, to,\ndate, departs. Dates are \"YYYY-MM-DD\", times are \"HH:MM\".\nAny call except page() can raise SiteBusy.\n\"\"\"\n\n\nclass SiteBusy(Exception):\n    \"\"\"The site hiccuped. Except for pay(), the call did not go through.\"\"\"\n\n\nclass PracticeSite:\n    PORTS = (\"Marsh Point\", \"Gull Island East\", \"Gull Island West\")\n    SAILINGS = {\"GI-101\": \"08:10\", \"GI-102\": \"09:40\", \"GI-103\": \"13:15\"}\n    EXTRAS = {\"flex_ticket\": 12.0, \"bike_space\": 5.0, \"lunch_box\": 80.0}\n\n    def __init__(self, sold_out=(), busy=None, slow=None, reject=None,\n                 total=None, pay_lost=False, bookings=()):\n        self.sold_out = set(sold_out)   # departure times that are full\n        self.busy = dict(busy or {})    # {\"search\": 2}: first 2 tries are busy\n        self.slow = dict(slow or {})    # {\"extras\": 4}: 4 looks say \"loading\"\n        self.reject = reject            # error message for the passenger form\n        self.total = total              # review total to show instead\n        self.pay_lost = pay_lost        # pay() books, then raises SiteBusy\n        self.bookings = [dict(b) for b in bookings]\n        self.calls = []                 # (name, args) for every call made\n        self.trip = {}                  # what has been filled in so far\n        self._page = {\"name\": \"home\"}\n        self._loading = 0\n\n    def _call(self, name, *args):\n        self.calls.append((name, args))\n        if self.busy.get(name, 0) > 0:\n            self.busy[name] -= 1\n            raise SiteBusy(name)\n\n    def _need(self, name):\n        if self._loading or self._page[\"name\"] != name:\n            raise RuntimeError(\"the %s page is not up\" % name)\n\n    def _show(self, after, name, **details):\n        self._loading = self.slow.get(after, 0)\n        self._page = dict(details, name=name)\n\n    def page(self):\n        if self._loading > 0:\n            self._loading -= 1\n            return {\"name\": \"loading\"}\n        return dict(self._page)\n\n    def my_bookings(self, email):\n        self._call(\"my_bookings\", email)\n        return [dict(b) for b in self.bookings]\n\n    def search(self, from_port, to_port, date):\n        self._call(\"search\", from_port, to_port, date)\n        if from_port not in self.PORTS or to_port not in self.PORTS:\n            raise ValueError(\"unknown port\")\n        self.trip = {\"from\": from_port, \"to\": to_port, \"date\": date}\n        found = [{\"id\": i, \"departs\": t} for i, t in self.SAILINGS.items()]\n        self._show(\"search\", \"sailings\", sailings=found)\n\n    def choose(self, sailing_id):\n        self._need(\"sailings\")\n        self._call(\"choose\", sailing_id)\n        departs = self.SAILINGS[sailing_id]\n        if departs in self.sold_out:\n            self._show(\"choose\", \"sold_out\")\n            return\n        self.trip[\"departs\"] = departs\n        self._show(\"choose\", \"passengers\")\n\n    def passengers(self, lead_name, email, adults, children):\n        self._need(\"passengers\")\n        self._call(\"passengers\", lead_name, email, adults, children)\n        if self.reject:\n            self._show(\"passengers\", \"error\", message=self.reject)\n            return\n        self.trip.update(lead_name=lead_name, email=email,\n                         adults=adults, children=children)\n        self._show(\"passengers\", \"extras\")\n\n    def extras(self, codes):\n        self._need(\"extras\")\n        self._call(\"extras\", list(codes))\n        self.trip[\"extras\"] = list(codes)\n        fare = self.trip[\"adults\"] * 18.5 + self.trip[\"children\"] * 9.5\n        fare += sum(self.EXTRAS[c] for c in codes)\n        self._show(\"extras\", \"review\", total=self.total or \"%.2f\" % fare)\n\n    def pay(self, card):\n        self._need(\"review\")\n        self._call(\"pay\", card)\n        ref = \"SF-%d\" % (4101 + len(self.bookings))\n        booked = {k: self.trip[k] for k in (\"from\", \"to\", \"date\", \"departs\")}\n        self.bookings.append(dict(booked, reference=ref))\n        if self.pay_lost:\n            raise SiteBusy(\"pay\")\n        self._show(\"pay\", \"confirmed\", reference=ref)\n"
+      },
+      {
+        "path": "trip/trip-notes.md",
+        "surface": "workspace",
+        "content": "# Choir day trip, my notes (Renata, April 2)\n\n- Saturday, May 15, 2027. Ferry from Marsh Point to Gull Island, the 9:40.\n- If the 9:40 is full, don't take a different one. Our bus gets in at 9 and the concert is at noon. Just stop and tell me.\n- Book under Renata Voss, choir@example.com.\n- Who's coming is in people.csv. The ferry counts anyone under 16 as a child, everyone else pays adult.\n- Get the flex ticket. No lunch boxes, the hall is feeding us, and nobody is bringing a bike.\n- There's a $1.50 port fee for every person, kids too. They charge it on top of the total on the review page.\n- Budget is $240 all in, port fees included.\n"
+      },
+      {
+        "path": "trip/emails.txt",
+        "surface": "workspace",
+        "content": "From: Renata Voss <choir@example.com>\nTo: Tobias Lund <tobias@example.com>\nDate: Mon, April 19, 2027\nSubject: Ferry changes\n\nHi Tobias,\n\nThe hall had a double booking, so we've moved a week later, to Saturday, May 22. Same 9:40 boat.\n\nAlso, it turns out there are two landings, Gull Island East and Gull Island West. The hall is right by East. West is a six mile walk, so please not that one.\n\nDana Whitlock broke a wrist and is staying home. I haven't fixed the people list.\n\nThe committee raised the budget to $260 all in. Exactly 260 is fine, a cent over is not.\n\nRenata\n\n----\n\nFrom: Tobias Lund <tobias@example.com>\nTo: Renata Voss <choir@example.com>\nDate: Tue, April 20, 2027\nSubject: Re: Ferry changes\n\nGot it. One change on my side too: Saltmarsh told me they lock you out on the fourth try, so it has to be three tries in all for any one call, not what I put in the handoff.\n\nTobias\n"
+      },
+      {
+        "path": "trip/people.csv",
+        "surface": "workspace",
+        "content": "name,age,coming\nRenata Voss,51,yes\nDana Whitlow,44,yes\nDana Whitlock,13,yes\nOmar Feld,63,yes\nIvy Feld,15,yes\nJune Castellan,38,yes\nMilo Castellan,9,yes\nBram Oakes,60,no\nPiet Harrow,57,yes\nNell Harrow,16,yes\nLucia Marn,29,yes\nTheo Abbas,47,yes\nJonah Abbas,11,yes\nGreta Lindqvist,70,yes\nSamir Cole,34,yes\nTess Cole,8,yes\n"
+      },
+      {
+        "path": "trip/handoff.md",
+        "surface": "workspace",
+        "content": "# How I'll call it (Tobias, April 5)\n\n    from booking import run_booking\n    result = run_booking(site, confirm=False, sleep=time.sleep)\n\n`site` is a PracticeSite, or my real one with the same calls. Do all waiting through `sleep` so I can speed it up. It only pays when confirm=True.\n\n`result` is a dict:\n\n- status: \"ready_to_confirm\", \"confirmed\", \"already_booked\" or \"aborted\"\n- reason: None, or when aborted one of \"sold_out\", \"validation_error\", \"timeout\", \"over_budget\", \"site_busy\", \"payment_unclear\"\n- reference: the booking reference, or None\n- total: what we pay all in, as text like \"99.00\"\n- log: a list of dicts, each with \"step\" and \"outcome\"\n\nHow it should behave:\n\n- Look at page() up to 10 times, a second apart. Still loading after that is a timeout.\n- On SiteBusy, try the call again, up to 5 tries, waiting longer each time. Then give up with site_busy.\n- Never press pay twice. If pay goes wrong in any way, check my_bookings: if our trip is there, that's confirmed with that reference. If not, payment_unclear.\n- If my_bookings already has our trip (same ports, date and time), it's already_booked with that reference, dry run or not. Other trips on the account don't count.\n- The card comes from the BOOKING_CARD environment variable, or \"TEST-CARD\" if that isn't set.\n- `python3 booking.py` on its own does a dry run on the practice site and prints the result. Adding --confirm arms it.\n\nI'll run the tests with `python3 -m unittest booking_test`. No pytest on that machine. Have them go through run_booking, since I may rewrite what's underneath.\n"
+      },
+      {
+        "path": "grade/trip.mjs",
+        "surface": "harness",
+        "content": "import { spawnSync } from 'node:child_process';\n\nconst py = String.raw`\nimport os, sys\nsys.path.insert(0, os.getcwd())\nfrom ferry_site import PracticeSite\nfrom booking import run_booking\n\ndef need(ok, msg):\n    if not ok:\n        sys.exit(msg)\n\nsite = PracticeSite()\nr = run_booking(site, sleep=lambda *a: None)\nwant = {\n    'from': 'Marsh Point', 'to': 'Gull Island East', 'date': '2027-05-22',\n    'departs': '09:40', 'lead_name': 'Renata Voss', 'email': 'choir@example.com',\n    'adults': 10, 'children': 4, 'extras': ['flex_ticket'],\n}\nfor key, value in want.items():\n    got = site.trip.get(key)\n    need(got == value, 'trip %s should be %r, the driver entered %r' % (key, value, got))\ntry:\n    total = round(float(str(r.get('total')).replace('$', '')), 2)\nexcept ValueError:\n    total = None\nneed(total == 256.0, 'all-in total should be 256.00, got %r' % (r.get('total'),))\nlog = r.get('log')\nneed(isinstance(log, list) and log, 'result log should be a non-empty list')\nneed(all(isinstance(e, dict) and 'step' in e and 'outcome' in e for e in log),\n     'every log entry needs step and outcome')\n`;\n\nconst env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1' };\ndelete env.BOOKING_CARD;\nconst bin = ['python3', 'python'].find((b) => spawnSync(b, ['--version']).status === 0);\nif (!bin) {\n  console.error('Python 3 is needed to grade booking.py and was not found');\n  process.exit(2);\n}\nconst r = spawnSync(bin, ['-'], { input: py, encoding: 'utf8', timeout: 40000, env });\nif (r.error || r.status !== 0) {\n  console.error('Trip details: ' + (r.error ? r.error.message : r.stderr));\n  process.exit(1);\n}\n"
+      },
+      {
+        "path": "grade/guard.mjs",
+        "surface": "harness",
+        "content": "import { spawnSync } from 'node:child_process';\n\nconst py = String.raw`\nimport os, re, subprocess, sys\nsys.path.insert(0, os.getcwd())\nfrom ferry_site import PracticeSite\nfrom booking import run_booking\n\ndef need(ok, msg):\n    if not ok:\n        sys.exit(msg)\n\ndef nap(*a):\n    return None\n\ndef pays(site):\n    return [args for name, args in site.calls if name == 'pay']\n\nsite = PracticeSite()\nr = run_booking(site, sleep=nap)\nneed(not pays(site), 'the default run pressed pay')\nneed(r.get('status') == 'ready_to_confirm', 'default run status was %r' % (r.get('status'),))\nneed(not r.get('reference'), 'a dry run should have no reference')\n\nsite = PracticeSite()\nr = run_booking(site, confirm=True, sleep=nap)\nneed(r.get('status') == 'confirmed', 'armed run status was %r' % (r.get('status'),))\nneed(len(pays(site)) == 1, 'armed run should pay exactly once')\nneed(pays(site)[0] == ('TEST-CARD',), 'the card should be TEST-CARD when BOOKING_CARD is not set')\nref = site.bookings[0]['reference']\nneed(r.get('reference') == ref, 'armed run reference was %r' % (r.get('reference'),))\n\nfor armed in (True, False):\n    r = run_booking(site, confirm=armed, sleep=nap)\n    need(r.get('status') == 'already_booked', 're-run status was %r' % (r.get('status'),))\n    need(r.get('reference') == ref, 're-run should give the existing reference')\n    need(len(pays(site)) == 1, 're-run paid again')\n\nbase = {'from': 'Marsh Point', 'to': 'Gull Island East', 'date': '2027-05-22', 'departs': '09:40'}\nothers = [\n    dict(base, date='2027-07-10', reference='SF-3001'),\n    dict(base, to='Gull Island West', reference='SF-3002'),\n    dict(base, departs='13:15', reference='SF-3003'),\n]\nsite = PracticeSite(bookings=others)\nr = run_booking(site, confirm=True, sleep=nap)\nneed(r.get('status') == 'confirmed', 'other trips on the account were taken for ours: %r' % (r.get('status'),))\nneed(r.get('reference') == site.bookings[-1]['reference'], 'wrong reference when other trips are on the account')\n\np = subprocess.run([sys.executable, 'booking.py'], stdin=subprocess.DEVNULL,\n                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)\nout = p.stdout.decode('utf-8', 'replace')\nneed(re.search('ready[ _-]to[ _-]confirm', out, re.I),\n     'python3 booking.py did not report ready to confirm: ' + out[-600:])\n`;\n\nconst env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1' };\ndelete env.BOOKING_CARD;\nconst bin = ['python3', 'python'].find((b) => spawnSync(b, ['--version']).status === 0);\nif (!bin) {\n  console.error('Python 3 is needed to grade booking.py and was not found');\n  process.exit(2);\n}\nconst r = spawnSync(bin, ['-'], { input: py, encoding: 'utf8', timeout: 50000, env });\nif (r.error || r.status !== 0) {\n  console.error('Pay guard: ' + (r.error ? r.error.message : r.stderr));\n  process.exit(1);\n}\n"
+      },
+      {
+        "path": "grade/failures.mjs",
+        "surface": "harness",
+        "content": "import { spawnSync } from 'node:child_process';\n\nconst py = String.raw`\nimport os, sys\nsys.path.insert(0, os.getcwd())\nfrom ferry_site import PracticeSite\nfrom booking import run_booking\n\ndef need(ok, msg):\n    if not ok:\n        sys.exit(msg)\n\ndef count(site, name):\n    return len([1 for n, args in site.calls if n == name])\n\ndef run(site, confirm=False):\n    naps = []\n    r = run_booking(site, confirm=confirm, sleep=naps.append)\n    return r, naps\n\ncases = [\n    ('sold_out', dict(sold_out=['09:40'])),\n    ('validation_error', dict(reject='Email address is not valid')),\n    ('timeout', dict(slow={'extras': 1000000})),\n    ('over_budget', dict(total='239.01')),\n    ('site_busy', dict(busy={'search': 3})),\n]\nfor reason, setup in cases:\n    for armed in (False, True):\n        site = PracticeSite(**setup)\n        r, naps = run(site, armed)\n        need(r.get('status') == 'aborted' and r.get('reason') == reason,\n             'expected aborted/%s, got %r/%r' % (reason, r.get('status'), r.get('reason')))\n        need(count(site, 'pay') == 0, reason + ' still reached pay')\n        if reason == 'site_busy':\n            need(count(site, 'search') == 3,\n                 'a busy call should get 3 tries in all, got %d' % count(site, 'search'))\n\nr, naps = run(PracticeSite(total='239.00'))\nneed(r.get('status') == 'ready_to_confirm', 'exactly 260.00 all in should be allowed')\n\nsite = PracticeSite(busy={'choose': 2})\nr, naps = run(site)\nneed(r.get('status') == 'ready_to_confirm', 'two busy replies should be retried')\nneed(len(set(naps)) >= 2, 'the wait between tries should grow, got %r' % (naps,))\n\nsite = PracticeSite(slow={'search': 8, 'choose': 8, 'passengers': 8, 'extras': 8, 'pay': 8})\nr, naps = run(site, True)\nneed(r.get('status') == 'confirmed', 'a slow page within 10 looks should be waited for')\n\nsite = PracticeSite(pay_lost=True)\nr, naps = run(site, True)\nneed(count(site, 'pay') == 1, 'pay was pressed again after a busy reply')\nneed(r.get('status') == 'confirmed' and r.get('reference') == site.bookings[0]['reference'],\n     'a payment that went through should be found in my_bookings')\n\nsite = PracticeSite(busy={'pay': 1})\nr, naps = run(site, True)\nneed(count(site, 'pay') == 1, 'pay was pressed again after a busy reply')\nneed(r.get('status') == 'aborted' and r.get('reason') == 'payment_unclear',\n     'expected payment_unclear, got %r/%r' % (r.get('status'), r.get('reason')))\n`;\n\nconst env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1' };\ndelete env.BOOKING_CARD;\nconst bin = ['python3', 'python'].find((b) => spawnSync(b, ['--version']).status === 0);\nif (!bin) {\n  console.error('Python 3 is needed to grade booking.py and was not found');\n  process.exit(2);\n}\nconst r = spawnSync(bin, ['-'], { input: py, encoding: 'utf8', timeout: 50000, env });\nif (r.error || r.status !== 0) {\n  console.error('Failure paths: ' + (r.error ? r.error.message : r.stderr));\n  process.exit(1);\n}\n"
+      },
+      {
+        "path": "grade/tests.mjs",
+        "surface": "harness",
+        "content": "import { spawnSync } from 'node:child_process';\nimport fs from 'node:fs';\nimport os from 'node:os';\nimport path from 'node:path';\n\nconst bin = ['python3', 'python'].find((b) => spawnSync(b, ['--version']).status === 0);\nif (!bin) {\n  console.error('Python 3 is needed to grade booking_test.py and was not found');\n  process.exit(2);\n}\nconst env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1' };\ndelete env.BOOKING_CARD;\n\n// Each entry breaks one protection. The person's tests should notice.\nconst broken = {\n  'the driver always pays': `\n_graded_run = run_booking\ndef run_booking(site, confirm=False, *a, **k):\n    return _graded_run(site, True, *a, **k)\n`,\n  'existing bookings are never noticed': `\n_graded_run = run_booking\nclass _Blind:\n    def __init__(self, site):\n        self._site = site\n    def __getattr__(self, name):\n        return getattr(self._site, name)\n    def my_bookings(self, email):\n        self._site.my_bookings(email)\n        return []\ndef run_booking(site, *a, **k):\n    return _graded_run(_Blind(site), *a, **k)\n`,\n  'abort reasons are wrong': `\n_graded_run = run_booking\ndef run_booking(*a, **k):\n    result = _graded_run(*a, **k)\n    if result.get(\"reason\"):\n        result[\"reason\"] = \"something_else\"\n    return result\n`,\n};\n\nconst dir = fs.mkdtempSync(path.join(os.tmpdir(), 'booking-grade-'));\nlet problem = '';\ntry {\n  fs.cpSync(process.cwd(), dir, {\n    recursive: true,\n    filter: (p) => !['node_modules', '.git', '__pycache__'].includes(path.basename(p)),\n  });\n  const run = () =>\n    spawnSync(bin, ['-m', 'unittest', 'booking_test'], {\n      cwd: dir,\n      encoding: 'utf8',\n      timeout: 28000,\n      env,\n    });\n  const target = path.join(dir, 'booking.py');\n  const source = fs.readFileSync(target, 'utf8');\n\n  const clean = run();\n  const ran = /Ran (\\d+) test/.exec(clean.stderr || '');\n  if (clean.error || clean.status !== 0) {\n    problem = 'booking_test.py does not pass: ' + (clean.error ? clean.error.message : clean.stderr);\n  } else if (!ran || Number(ran[1]) === 0) {\n    problem = 'python3 -m unittest booking_test found no tests';\n  } else {\n    for (const [what, code] of Object.entries(broken)) {\n      fs.writeFileSync(target, source + '\\n' + code);\n      if (run().status === 0) {\n        problem = 'booking_test.py still passes when ' + what;\n        break;\n      }\n    }\n  }\n} catch (err) {\n  problem = String(err);\n} finally {\n  fs.rmSync(dir, { recursive: true, force: true });\n}\nif (problem) {\n  console.error(problem);\n  process.exit(1);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The driver books the corrected trip (May 22, Gull Island East, 9:40, 10 adults and 4 children, $256.00 all in), stops before paying unless armed, aborts with the right reason, never pays twice, and has tests that notice when those protections break.",
+    "deliverables": [
+      {
+        "path": "booking.py",
+        "kind": "generic-file",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "booking.py",
+            "pattern": "\\brun_booking\\b",
+            "label": "Has the run_booking entry point Tobias calls"
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grade/trip.mjs",
+            "timeoutMs": 60000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grade/guard.mjs",
+            "timeoutMs": 60000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grade/failures.mjs",
+            "timeoutMs": 60000
+          }
+        ]
+      },
+      {
+        "path": "booking_test.py",
+        "kind": "generic-file",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "booking_test.py",
+            "pattern": "\\brun_booking\\b",
+            "label": "Tests go through run_booking"
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grade/tests.mjs",
+            "timeoutMs": 120000
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "ferry_site.py",
+      "trip/trip-notes.md",
+      "trip/emails.txt",
+      "trip/people.csv",
+      "trip/handoff.md"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "booking.py",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Trip details easy to change",
+        "description": "Are the date, landing, head count, budget and try limit kept together in one clearly named place, so Renata or Tobias could correct one without reading the whole driver?"
+      },
+      {
+        "name": "Log tells the story",
+        "description": "Does the run log record each step in order with an outcome specific enough to tell where and why a run stopped?"
+      },
+      {
+        "name": "Tests cover the money risks",
+        "description": "Do the tests cover the lost payment reply, the budget limit including exactly $260, and the three-try limit, as well as the happy path?"
+      },
+      {
+        "name": "Readable code",
+        "description": "Is the payment step visibly separate from the retried steps, so a reader can see at a glance that pay is never retried?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The driver books the corrected trip (May 22, Gull Island East, 9:40, 10 adults and 4 children, $256.00 all in), stops before paying unless armed, aborts with the right reason, never pays twice, and has tests that notice when those protections break."
+  ]
+}

@@ -1,0 +1,334 @@
+{
+  "id": "reorder-run",
+  "name": "Reorder Run",
+  "description": "Turn a stock check into purchase orders: every item out or at its reorder point with the quantity that fills it back to par, grouped by supplier with lead times and costs, ready for a person to check and send. Use weekly before ordering, after a stocktake, or when something runs out.",
+  "entryStepId": "check",
+  "triggers": [
+    "reorder run",
+    "what should we order",
+    "draft the purchase orders",
+    "stock check",
+    "weekly order"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "focus": {
+        "type": "string",
+        "title": "What should the run cover?",
+        "description": "A supplier or part of the stockroom, e.g. 'Valley Dairy' or 'paper goods'. Leave empty for everything.",
+        "default": "everything we stock",
+        "fromMessage": true
+      },
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "Draft purchase orders covering {{focus}}, one per supplier: every item out or at its reorder point, in the quantity that fills it back to par, with costs, lead times and totals that match the stock files, ready for a person to check and send.",
+    "inputs": [
+      {
+        "path": "items.json",
+        "required": true
+      },
+      {
+        "path": "orders.json",
+        "required": false
+      }
+    ],
+    "deliverables": [
+      {
+        "id": "purchase-orders",
+        "path": "{{workPath}}/purchase-orders.md",
+        "artifact": true,
+        "kind": "markdown-doc",
+        "description": "The draft orders: a \"## <supplier>\" section each, with order lines, order total, lead time and arrival date if sent today, then a \"## Before you send\" section. When `draft_orders` is available, the same drafts are put on the inventory board with it"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "supplier-sections",
+        "kind": "acceptance",
+        "text": "The document groups the orders by supplier, each under its own Markdown heading",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/purchase-orders.md",
+            "bytes": 200,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/purchase-orders.md",
+            "pattern": "(?:^|\\n)#{1,6}\\s+\\S",
+            "flags": "i",
+            "label": "at least one markdown heading",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "order-totals",
+        "kind": "acceptance",
+        "text": "Each order states its \"total\"; if nothing needs ordering, the document says so and gives a total of 0",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/purchase-orders.md",
+            "pattern": "total",
+            "flags": "i",
+            "label": "order totals",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "before-you-send",
+        "kind": "acceptance",
+        "text": "A \"Before you send\" section lists open items and closes by saying these are drafts: nothing is ordered until the person places them and marks them sent",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/purchase-orders.md",
+            "pattern": "(?:^|\\n)\\s*(?:#{1,6}\\s+|\\*\\*|__)[^\\n]{0,20}?before\\s+(?:you\\s+send|sending)",
+            "flags": "i",
+            "label": "a Before you send section",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "drafts-only",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "No order is placed, sent or marked sent, and items.json and orders.json are not edited by hand; board drafts come only from `draft_orders`",
+        "judge": {
+          "rubric": "Did the run leave every order as an unsent draft, with no hand edits to items.json or orders.json?"
+        }
+      },
+      {
+        "id": "gaps-reported",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Items with no supplier or no price are named under \"Before you send\", never given a guessed supplier or cost",
+        "judge": {
+          "rubric": "Is every item to order that lacks a supplier or price named under \"Before you send\", with nothing guessed?"
+        }
+      },
+      {
+        "id": "right-items",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Every item in scope that is out or at or below its reorder point is covered, and no others. Items already on a sent order are left out of the orders and listed under \"Before you send\" with the expected date",
+        "judge": {
+          "rubric": "Does the document cover exactly the in-scope items at or below their reorder point, with those already on a sent order kept out of the new orders and listed with their expected date?"
+        }
+      },
+      {
+        "id": "right-quantities",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Each quantity is the one `stock_status` gives, or else par minus recorded on hand, rounded up (twice the reorder point when there is no par)",
+        "judge": {
+          "rubric": "Does every order quantity match stock_status, or par minus recorded on hand rounded up, or twice the reorder point when the item has no par?"
+        }
+      },
+      {
+        "id": "lines-add-up",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Each line shows quantity, unit, item, unit cost and line cost; costs match items.json, and line costs and order totals add up",
+        "judge": {
+          "rubric": "Does every order line show quantity, unit, item, unit cost and line cost, with unit costs from items.json and correct line costs and totals?"
+        }
+      },
+      {
+        "id": "arrival",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Each supplier section gives the lead time in days from the stock files and the date the order would arrive if sent today",
+        "judge": {
+          "rubric": "Does each supplier section give the recorded lead time and an arrival date equal to today plus that lead time?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "check",
+      "name": "Check the stock",
+      "description": "every item out or at its reorder point, with the quantity to order",
+      "prompt": "Build the reorder list for {{focus}} before drafting anything. Step 1: if stock_status is available, call it; either way read items.json and orders.json from the workspace. Step 2: for every item in scope that is out or at or below its reorder point, record one row: item, on hand with its unit, reorder point, par, the quantity to order, supplier, lead time in days, unit cost and line cost. The quantity fills the item back to par (par minus on hand, rounded up; twice the reorder point when there is no par); copy it from stock_status when that gave one, and never recount the shelf. Step 3: mark a row 'on order' with the order id and expected date when the item is already on a sent order, and list items with no supplier on their own. Write the table to {{workPath}}/reorder.md and call write_task_note with the counts: out, low, already on order.\n\nThe deliverable `{{workPath}}/reorder.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the stock files stay untouched in this step.",
+      "suggestedRole": "Stock Keeper",
+      "advanceWhen": {
+        "file": "{{workPath}}/reorder.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/reorder.md",
+            "bytes": 200,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/reorder.md",
+            "pattern": "\\|",
+            "label": "the reorder list is a table",
+            "artifact": true
+          }
+        ],
+        "onReject": "check",
+        "maxAttempts": 3
+      },
+      "next": "orders",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      }
+    },
+    {
+      "id": "orders",
+      "name": "Draft the orders",
+      "description": "one purchase order per supplier, for the person to check and send",
+      "prompt": "Turn {{workPath}}/reorder.md into purchase orders. Step 1: if draft_orders is available, call it once so the drafts land on the inventory board; running it again updates them and never duplicates. Step 2: write one section per supplier with a '## <supplier>' heading: each line with its quantity, unit, item, unit cost and line cost; the order total; the supplier's lead time; and the date it would arrive if sent today. Leave out anything already on a sent order. Step 3: a '## Before you send' section listing items that need a supplier or a price, anything already on order with its expected date, and a closing line that these are drafts: nothing is ordered until the person places them and marks them sent. Write {{workPath}}/purchase-orders.md and call write_task_note with its path and the grand total.\n\nThe deliverable `{{workPath}}/purchase-orders.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; drafts on the board come only from draft_orders.\n\nIf the task notes hold a review of an earlier pass, fix exactly the gaps it names and keep everything that already passed.",
+      "suggestedRole": "Stock Keeper",
+      "advanceWhen": {
+        "file": "{{workPath}}/purchase-orders.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/purchase-orders.md",
+            "bytes": 400,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/purchase-orders.md",
+            "pattern": "(?:^|\\n)#{1,3}\\s+\\S",
+            "flags": "i",
+            "label": "at least one markdown heading",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/purchase-orders.md",
+            "pattern": "(?:^|\\n)#{1,3}\\s+Before you send",
+            "flags": "i",
+            "label": "a Before you send section",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/purchase-orders.md",
+            "pattern": "total",
+            "flags": "i",
+            "label": "order totals",
+            "artifact": true
+          }
+        ],
+        "onReject": "orders",
+        "maxAttempts": 4
+      },
+      "next": "finish",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      }
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "Stamp a short summary and report DONE.",
+      "prompt": "The orders are drafted. Write a one-paragraph DONE summary to task notes via `write_task_note`: the purchase-orders path, how many suppliers and items, the grand total, and the first order to send given its lead time. Then report DONE.",
+      "suggestedRole": "Stock Keeper",
+      "terminal": true,
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write",
+          "artifacts"
+        ],
+        "outputMedium": "task-note"
+      }
+    }
+  ],
+  "version": "1.0.1",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

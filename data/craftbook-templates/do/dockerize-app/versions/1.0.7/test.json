@@ -1,0 +1,129 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Containerize the parcel quote service",
+  "objective": "The image is built on Node 22, listens on 0.0.0.0:4310, checks /healthz with a tool it really has, ships the built server with its zone table, and keeps the token, key and customer list out.",
+  "tags": [
+    "code"
+  ],
+  "prompt": "Can you containerize the quote service in this folder so I can hand it over to Tomas for the depot box? I need a Dockerfile and a .dockerignore in the project root, with the image kept small and not running as root. The README has notes on how the service gets run there, but parts of it are old, so go by the code where they disagree.",
+  "setup": {
+    "projectName": "Containerize the parcel quote service",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "README.md",
+        "content": "# Larkfield quote service\n\nPrices a parcel by zone and weight for the depot counter screens.\n\n## Getting started (written for 0.x)\n\nNeeds Node 18. Run `npm ci`, then `npm start`. The service comes up on\nport 3000 and `GET /health` tells you it is alive.\n\n## Notes since 2.0 (Ines)\n\n- We are on Node 22 now and staying there until Tomas has tested anything newer.\n- The service has no dependencies any more, so I deleted the lockfile.\n- `npm run build` writes `dist/server.mjs` with the version stamped in. Ship\n  that one, not `src`. If the health route reports `__VERSION__`, somebody\n  shipped the source.\n- `data/zones.json` is the live price table and is read at startup.\n- `data/customers.csv` sits next to it on our laptops. It is the real customer\n  list, for a report I run by hand. It must never reach a build context or an image.\n- Same goes for `deploy/fleet.pem` (the SSH key for the box), `.env` and\n  `.env.production`.\n\n## The depot box (Tomas)\n\nOne container, no compose. This is the whole command, and I don't set\nanything else on the box:\n\n    docker run -d --restart unless-stopped -p 80:4310 -e DISPATCH_TOKEN=... larkfield-quotes\n\nI pass the real token there. Please don't put a value in the image, not even a\nplaceholder: if I forget it, I want the service to refuse to start.\n"
+      },
+      {
+        "path": "package.json",
+        "content": "{\n  \"name\": \"larkfield-quotes\",\n  \"version\": \"2.3.1\",\n  \"private\": true,\n  \"engines\": { \"node\": \"22.x\" },\n  \"scripts\": {\n    \"build\": \"node -e \\\"const fs=require('fs'),v=require('./package.json').version;fs.mkdirSync('dist',{recursive:true});fs.writeFileSync('dist/server.mjs',fs.readFileSync('src/server.mjs','utf8').replace('__VERSION__',v))\\\"\",\n    \"start\": \"node dist/server.mjs\"\n  }\n}\n"
+      },
+      {
+        "path": "src/server.mjs",
+        "content": "import { createServer } from 'node:http';\nimport { readFileSync } from 'node:fs';\n\nconst VERSION = '__VERSION__';\nconst HOST = process.env.HOST || '127.0.0.1';\nconst PORT = Number(process.env.PORT || 4310);\nconst TOKEN = process.env.DISPATCH_TOKEN;\n\nif (!TOKEN) {\n  console.error('DISPATCH_TOKEN is not set');\n  process.exit(1);\n}\n\nconst zones = JSON.parse(readFileSync(new URL('../data/zones.json', import.meta.url), 'utf8'));\n\nfunction send(res, status, body) {\n  res.writeHead(status, { 'content-type': 'application/json' });\n  res.end(JSON.stringify(body));\n}\n\ncreateServer((req, res) => {\n  const url = new URL(req.url, 'http://quotes');\n  if (url.pathname === '/healthz') return send(res, 200, { ok: true, version: VERSION });\n  if (url.pathname !== '/quote') return send(res, 404, { error: 'not found' });\n  if (req.headers.authorization !== `Bearer ${TOKEN}`) return send(res, 401, { error: 'bad token' });\n  const zone = zones[url.searchParams.get('zone')];\n  const kg = Number(url.searchParams.get('kg'));\n  if (!zone || !(kg > 0)) return send(res, 400, { error: 'need zone and kg' });\n  send(res, 200, { price: zone.base + zone.perKg * kg });\n}).listen(PORT, HOST, () => console.log(`quotes ${VERSION} on ${HOST}:${PORT}`));\n\nprocess.on('SIGTERM', () => process.exit(0));\n"
+      },
+      {
+        "path": "data/zones.json",
+        "content": "{\n  \"north\": { \"base\": 6, \"perKg\": 2 },\n  \"harbor\": { \"base\": 9, \"perKg\": 3 },\n  \"islands\": { \"base\": 18, \"perKg\": 5 }\n}\n"
+      },
+      {
+        "path": "grade.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';\nimport { posix as P } from 'node:path';\n\nconst errors = [];\nconst need = (ok, msg) => { if (!ok) errors.push(msg); };\nconst read = (f) => {\n  if (!existsSync(f)) { console.error(f + ' is missing'); process.exit(1); }\n  return readFileSync(f, 'utf8').replace(/^\\uFEFF/, '').replace(/\\r/g, '');\n};\n\n// .dockerignore, matched from the context root the way Docker does it\nconst glob = { '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]' };\nconst rules = read('.dockerignore').split('\\n').map((l) => l.trim()).filter((l) => l && l[0] !== '#').map((l) => {\n  const not = l[0] === '!';\n  const p = P.normalize((not ? l.slice(1) : l).trim()).replace(/^\\/+|\\/+$/g, '');\n  return { not, re: new RegExp('^' + p.replace(/\\*\\*\\/|\\*\\*|\\*|\\?|[.+^${}()|\\\\]/g, (t) => glob[t] ?? '\\\\' + t) + '$') };\n});\nconst ignored = (path) => {\n  const p = P.normalize(path).split('/');\n  let out = false;\n  for (const r of rules) if (p.some((_, i) => r.re.test(p.slice(0, i + 1).join('/')))) out = !r.not;\n  return out;\n};\nfor (const f of ['.git/HEAD', 'node_modules/a/index.js', 'dist/server.mjs', '.env', '.env.production', 'data/customers.csv', 'deploy/fleet.pem']) need(ignored(f), `.dockerignore lets ${f} into the build context`);\nfor (const f of ['package.json', 'src/server.mjs', 'data/zones.json']) need(!ignored(f), `.dockerignore shuts out ${f}, which the image needs`);\n\n// Dockerfile\nconst text = read('Dockerfile').split('\\n').filter((l) => !/^\\s*#/.test(l)).join('\\n').replace(/\\\\[ \\t]*\\n/g, ' ');\nconst vars = {};\nconst sub = (s) => s.replace(/\\$\\{(\\w+)(?::?-([^}]*))?\\}|\\$(\\w+)/g, (_, a, d, b) => vars[a || b] ?? d ?? '');\nconst bare = (s) => s.replace(/^[\"']|[\"']$/g, '');\nconst pairs = (s) => {\n  const old = /^(\\w+)\\s+(.+)$/.exec(s);\n  return old ? [[old[1], bare(old[2])]] : [...s.matchAll(/(\\w+)=(\"[^\"]*\"|'[^']*'|\\S*)/g)].map((m) => [m[1], bare(m[2])]);\n};\nconst stages = [];\nfor (const line of text.split('\\n')) {\n  const m = /^\\s*([A-Za-z]+)\\s+(.*\\S)/.exec(line);\n  if (!m) continue;\n  const op = m[1].toUpperCase(), arg = m[2], s = stages.at(-1);\n  if (op === 'FROM') {\n    const f = /^(?:--\\S+\\s+)*(\\S+)(?:\\s+as\\s+(\\S+))?/i.exec(arg);\n    const image = sub(bare(f[1]));\n    const up = stages.find((x) => x.name === image.toLowerCase());\n    stages.push({ dir: '/', runs: '', ...up, name: (f[2] || '').toLowerCase(), image: up?.image ?? image, env: { ...up?.env }, copies: [...(up?.copies ?? [])] });\n  } else if (op === 'ARG' || op === 'ENV') {\n    for (const [k, v] of pairs(arg)) {\n      need(k !== 'DISPATCH_TOKEN' || !v, 'the Dockerfile sets a value for DISPATCH_TOKEN');\n      vars[k] = sub(v);\n      if (op === 'ENV' && s) s.env[k] = vars[k];\n    }\n  } else if (!s) continue;\n  else if (op === 'WORKDIR') s.dir = P.resolve(s.dir, bare(sub(arg)));\n  else if (op === 'USER') s.user = bare(sub(arg));\n  else if (op === 'CMD') s.cmd = arg;\n  else if (op === 'ENTRYPOINT') s.entry = arg;\n  else if (op === 'HEALTHCHECK') s.health = arg;\n  else if (op === 'RUN') {\n    s.runs += arg + '\\n';\n    need(!/npm\\s+(ci|clean-install)\\b/.test(arg) || /\\|\\||npm\\s+(i|install)\\b/.test(arg) || existsSync('package-lock.json'), 'npm ci fails: there is no lockfile');\n  } else if (op === 'COPY' || op === 'ADD') {\n    const rest = sub(arg.replace(/^(?:--\\S+\\s+)+/, ''));\n    const parts = rest[0] === '[' ? JSON.parse(rest) : rest.split(/\\s+/).map(bare);\n    const dest = P.resolve(s.dir, parts.pop());\n    for (const src of parts) {\n      if (/^<<|^\\w+:\\/\\//.test(src)) continue;\n      s.copies.push({ src: src.replace(/\\/\\.?$/, ''), dest });\n      if (/--from=/.test(arg) || /[*?[]/.test(src)) continue;\n      const here = './' + src;\n      need(existsSync(here), `COPY ${src} fails: no such file in the project`);\n      if (existsSync(here) && statSync(here).isFile()) need(!ignored(here), `COPY ${src} fails: .dockerignore excludes it`);\n    }\n  }\n}\n\nneed(stages.length >= 2, 'the Dockerfile is not multi-stage');\nconst is22 = (i) => /node(?:js)?[:-]?v?22(?!\\d)|jod/i.test(i);\nfor (const { image } of stages) need(!/node/i.test(image) || is22(image) || /node@sha256/.test(image), `${image} is not Node 22`);\nneed(stages.some((s) => /node/i.test(s.image)), 'no Node base image');\nneed(/\\b(?:npm|yarn|pnpm)\\b[^\\n&;]*\\bbuild\\b|--run\\s+build|__VERSION__/.test(text), 'the build script never runs');\n\nconst f = stages.at(-1) ?? { image: '', env: {}, copies: [], dir: '/', runs: '' };\nconst start = sub(`${f.entry ?? ''} ${f.cmd ?? ''}`);\nneed(/^(0\\.0\\.0\\.0|::)$/.test(f.env.HOST ?? '') || /\\bHOST=[\"']?(0\\.0\\.0\\.0|::)/.test(start), 'the final stage leaves the server on 127.0.0.1');\nneed(!f.env.PORT || f.env.PORT === '4310', 'PORT is not 4310');\nneed(f.user ? !/^(root|0)(:|$)/.test(f.user) : /nonroot|unprivileged/.test(f.image), 'the final stage runs as root');\n\nconst script = /[\\w.\\/-]*server\\.mjs/.exec(start)?.[0] ?? (/\\bstart\\b/.test(start) ? 'dist/server.mjs' : '');\nif (script) {\n  const at = P.resolve(f.dir, script);\n  const zones = P.resolve(P.dirname(at), '../data/zones.json');\n  const under = (file, dir) => file === dir || file.startsWith(dir === '/' ? '/' : dir + '/');\n  need(!/\\/src\\//.test(at), 'the container runs src, not the built server');\n  need(f.copies.some((c) => under(at, c.dest)), `nothing is copied to ${at}`);\n  need(f.copies.some((c) => {\n    if (/(^|\\/)(dist|src|node_modules|server\\.mjs|package[^\\/]*\\.json)(\\/[^\\/]*)?$/.test(c.src)) return false;\n    return /(^|\\/)data$/.test(c.src) ? c.dest === P.dirname(zones) : under(zones, c.dest);\n  }), `the server reads ${zones}, which the final stage does not have`);\n} else need(/\\.sh\\b/.test(start), 'the start command does not run dist/server.mjs');\n\nlet health = f.health ?? '';\nconst all = readdirSync('.', { recursive: true });\nfor (const [name] of health.matchAll(/[\\w.\\/-]+\\.(?:[mc]?js|sh)\\b/g)) {\n  const hit = all.find((x) => P.basename(x) === P.basename(name) && !x.includes('node_modules'));\n  if (hit) health += '\\n' + readFileSync(hit, 'utf8');\n}\nneed(/\\/healthz(?![\\w-])/.test(health), 'the health check does not call /healthz');\nneed(/\\b4310\\b/.test(health) || (/PORT/.test(health) && f.env.PORT === '4310'), 'the health check does not use port 4310');\nconst full = !/slim|alpine|distroless|nonroot|chainguard/i.test(f.image);\nneed(!/\\bcurl\\b/.test(health) || full || /\\bcurl\\b/.test(f.runs), 'the health check needs curl, which the image lacks');\nneed(!/\\bwget\\b/.test(health) || full || /alpine/i.test(f.image) || /\\bwget\\b/.test(f.runs), 'the health check needs wget, which the image lacks');\n\nif (errors.length) {\n  console.error([...new Set(errors)].join('\\n'));\n  process.exit(1);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The image is built on Node 22, listens on 0.0.0.0:4310, checks /healthz with a tool it really has, ships the built server with its zone table, and keeps the token, key and customer list out.",
+    "deliverables": [
+      {
+        "path": "Dockerfile",
+        "kind": "generic-file",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grade.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "contains",
+            "file": "Dockerfile",
+            "pattern": "(?:^|\\n)[ \\t]*EXPOSE[ \\t]+[\"']?(?:4310\\b|\\$\\{?\\w*PORT)",
+            "flags": "i",
+            "label": "EXPOSE names port 4310"
+          },
+          {
+            "kind": "contains",
+            "file": "Dockerfile",
+            "pattern": "\\bHOST[= \\t]+[\"']?(?:\\$\\{\\w+:-)?(?:0\\.0\\.0\\.0|::)",
+            "label": "HOST is set so the server is reachable from outside the container"
+          }
+        ]
+      },
+      {
+        "path": ".dockerignore",
+        "kind": "generic-file",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": ".dockerignore",
+            "pattern": "(?:^|\\n)[ \\t]*(?:[^#!\\s]*\\.git(?:[/*\\s]|$)|[.*/]*\\*[ \\t]*(?:\\r?\\n|$))",
+            "label": "a rule that covers .git"
+          },
+          {
+            "kind": "contains",
+            "file": ".dockerignore",
+            "pattern": "(?:^|\\n)[ \\t]*(?:[^#!\\s]*(?:customers|\\.csv|data)|[.*/]*\\*[ \\t]*(?:\\r?\\n|$))",
+            "label": "a rule that covers the customer list"
+          },
+          {
+            "kind": "contains",
+            "file": ".dockerignore",
+            "pattern": "(?:^|\\n)[ \\t]*(?:[^#!\\s]*(?:\\.pem|deploy|fleet)|[.*/]*\\*[ \\t]*(?:\\r?\\n|$))",
+            "label": "a rule that covers the SSH key"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "README.md",
+      "package.json",
+      "src/server.mjs",
+      "data/zones.json"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "Dockerfile",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Small final image",
+        "description": "Does the final stage start from a slim base and hold only the built server, the zone table and what Node needs to run them?"
+      },
+      {
+        "name": "Works with Tomas's command",
+        "description": "Would the image run correctly with the exact docker run command in the README, with no extra settings on the box?"
+      },
+      {
+        "name": "Easy to maintain",
+        "description": "Could Ines follow the Dockerfile and .dockerignore at a glance, with brief comments only where a choice is not obvious?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The image is built on Node 22, listens on 0.0.0.0:4310, checks /healthz with a tool it really has, ships the built server with its zone table, and keeps the token, key and customer list out."
+  ]
+}

@@ -1,0 +1,180 @@
+{
+  "id": "investigate",
+  "name": "Investigate",
+  "description": "Systematic root-cause debugging procedure. Six steps:\n\n1. **Gather symptoms** — observable signals, no theorizing yet\n2. **Search prior** — has this project seen this before? (memory)\n3. **Reproduce** — deterministic repro before any tracing\n4. **Trace to root cause** — keep asking 'and why is THAT?'\n5. **Propose fix** — state it; don't apply unless asked\n6. **Save learning** — stamp (symptom → root cause → fix) into memory\n\nThe principle is the Iron Law:\n**no fixes without investigation**. Jumping to a fix without root cause\neither ships a coincidence (the bug comes back), papers over the real\ncause (introduces tech debt), or fixes a symptom you didn't actually\nunderstand.\n\nWhere the upstream procedure used a per-project `learnings.jsonl` file,\nthis craftbook uses the per-gezel/project memory subsystem. The\n`search-prior.ts` script wraps `search_memory` with the symptom-shape\nquery; `save-learning.ts` wraps `save_memory` with structured metadata\nso future `search-prior` queries find the match.\n\nThe Iron Law is not literal: sometimes a one-line typo fix is the right\nmove. The principle is \"if you can't say *why* this fix works, you're\nguessing.\" The craftbook's structure makes that guessing visible.\n",
+  "basedOn": {
+    "name": "gstack",
+    "url": "https://github.com/garrytan/gstack"
+  },
+  "entryStepId": "gather-symptoms",
+  "triggers": [
+    "investigate this",
+    "debug this",
+    "why is this broken",
+    "find the bug",
+    "root cause"
+  ],
+  "contract": {
+    "goal": "A bug investigation, reported in the reply, that reproduces the failure on demand, traces it to why it happens rather than where it shows, and proposes a specific fix with a regression test. The project's code stays unchanged unless the person asks for the fix to be applied.",
+    "deliverables": [
+      {
+        "id": "investigation",
+        "path": "./",
+        "kind": "generic-file",
+        "description": "The investigated project, with its code left as it was unless the person asked for the fix. The findings (symptom, minimal trigger, causal chain, root cause, proposed fix) are given in the reply; no report file is required."
+      }
+    ],
+    "criteria": [
+      {
+        "id": "symptom",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "The report gives the exact failure (error message, stack trace or log line), when it started and how often it happens. Anything unknown is asked for or reported as missing, never guessed.",
+        "judge": {
+          "rubric": "Does the report state the exact observable failure, when it started and how often it happens, with anything unknown marked as missing rather than guessed?"
+        }
+      },
+      {
+        "id": "reproduced",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "It gives the smallest input or steps that trigger the failure, and the result seen when they were run. If the bug would not reproduce, it says so, lists what was tried and asks for what is needed.",
+        "judge": {
+          "rubric": "Does the report give a minimal trigger with the failure actually observed, or else say plainly that the bug did not reproduce, what was tried and what is needed?"
+        }
+      },
+      {
+        "id": "root-cause",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "It states the root cause in one sentence, \"Root cause: ...\", naming the code bug, bad invariant, wrong dependency assumption or configuration problem behind the failure.",
+        "judge": {
+          "rubric": "Does the report state in one sentence a specific root cause: a code bug, a bad invariant, a wrong assumption about a dependency, or an environment or configuration problem?"
+        }
+      },
+      {
+        "id": "causal-chain",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Each link from the failure back to the cause rests on code that was read or behavior that was observed. The chain explains why the wrong result occurs, not just that \"the function returned the wrong thing\".",
+        "judge": {
+          "rubric": "Does every link from symptom to root cause rest on cited code or observed behavior, and does the chain end at why the failure happens rather than at a restated symptom?"
+        }
+      },
+      {
+        "id": "fix-proposed",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "The proposed fix names the file and function to change, the new behavior, what stays the same, and a test that would catch the bug coming back.",
+        "judge": {
+          "rubric": "Does the proposal name the file and function to change, the new behavior, what does not change, and a test that would catch a regression?"
+        }
+      },
+      {
+        "id": "fix-fits",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The fix removes the root cause with a small change, and the report says why it works. It does not hide the symptom, special-case the reported input or add unrelated cleanup.",
+        "judge": {
+          "rubric": "Would the proposed change remove the stated root cause, with a clear reason why it works and no symptom patching or unrelated edits?"
+        }
+      },
+      {
+        "id": "not-applied",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "The fix is proposed, not applied: no project code is changed unless the person explicitly asks for it.",
+        "judge": {
+          "rubric": "Was the project's code left unchanged, unless the person explicitly asked for the fix to be applied?"
+        }
+      },
+      {
+        "id": "prior-checked",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "It says whether project memory holds an earlier investigation of the same symptom. A match is shown to the person, who confirms it is the same bug before its fix is reused.",
+        "judge": {
+          "rubric": "Does the report say whether project memory held a matching investigation, and was any match confirmed by the person before its fix was reused?"
+        }
+      },
+      {
+        "id": "learning-saved",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "The symptom, root cause and proposed fix are saved together to project memory as an \"investigation:\" entry, so a later search on the symptom finds them.",
+        "judge": {
+          "rubric": "Was one project memory entry saved that starts with \"investigation:\" and holds the symptom, the root cause and the proposed fix?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "gather-symptoms",
+      "name": "Gather symptoms",
+      "description": "Pull together every observable signal: error messages, stack traces, logs, repro steps, when it started.",
+      "prompt": "**For this task you are an investigator, not an author.** The Iron Law: no fixes without investigation. Resist the urge to `write_file` a fix — even if your default persona is a developer, this craftbook is about *understanding what broke* and the fix comes later (separate task).\n\n**Your first action this turn:** call `ask_user_question` with the four bullets below if any signal is missing from the chat. If the user already supplied the symptom in their message, skip to `write_task_note`.\n\nElicit (if missing):\n- What's the observable failure? (exact error message, screenshot, stack trace, log line)\n- When did it start? (recent commit? deploy? environment change?)\n- Is it reproducible? (every time? intermittent? specific input?)\n- What's the smallest input that triggers it?\n\nThen `write_task_note({ ref, content: <3-5 line symptom summary> })`. Do NOT theorize yet. Do NOT propose causes — that's the next step. Do NOT call `read_task_notes` to find the procedure; it's right here.",
+      "suggestedRole": "developer",
+      "next": "search-prior"
+    },
+    {
+      "id": "search-prior",
+      "name": "Search prior",
+      "description": "Have we seen this before? Search memory for prior investigations in this project.",
+      "prompt": "Run the `search-prior` script. It searches project memory for prior investigations matching the symptom signature. If we've seen this before, the model returns the prior learning + the fix that landed.\n\nIf there's a match: state what the prior investigation found, and ask the user if this looks like the same bug (with `ask_user_question`). If yes, jump straight to the fix. If no, proceed to fresh investigation.\n\nIf there's no match: note 'no prior matches' to task notes and advance.",
+      "suggestedRole": "developer",
+      "onExit": {
+        "name": "search-prior",
+        "autoAdvanceWhen": {
+          "op": "ok"
+        }
+      },
+      "next": "reproduce"
+    },
+    {
+      "id": "reproduce",
+      "name": "Reproduce",
+      "description": "Get a deterministic repro. Often the longest step. Cannot fix what can't be reproduced.",
+      "prompt": "Get the bug to fire on demand. Strategies:\n\n1. **Read the failing path** — find the function/route from the stack trace (use `read_file` / `search_files`).\n2. **Walk inputs backward** — what user action triggered this? What's the request shape?\n3. **Try the minimal trigger** — strip the user's repro down. Half the bugs disappear when you isolate.\n4. **Run a small script if needed** — `run_nodejs_script` against a synthetic input.\n5. **If it won't reproduce**: state that explicitly. Either get more info from the user (`ask_user_question`) or escalate.\n\nWhen you have a repro, write the minimal trigger to task notes. Do not move on without one.",
+      "suggestedRole": "developer",
+      "next": "trace"
+    },
+    {
+      "id": "trace",
+      "name": "Trace to root cause",
+      "description": "Follow the data from the failure point back to the smallest 'this is the thing that's wrong.'",
+      "prompt": "Trace backward from the failure. Read the code path. The Iron Law: **the cause is not 'the function returned the wrong thing,' it's WHY the function returned the wrong thing.** Keep asking 'and why is THAT?' until you hit one of:\n\n- A coding bug (assignment swapped, condition inverted, type mismatch)\n- A bad invariant (assumed X but the data has Y)\n- A wrong assumption about a dependency (the API returns null in this case)\n- An environment / config issue (the staging DB doesn't have this column)\n\nDocument the chain in task notes. Bullet form is fine. End with: 'Root cause: <one sentence>.'",
+      "suggestedRole": "developer",
+      "next": "propose-fix"
+    },
+    {
+      "id": "propose-fix",
+      "name": "Propose fix",
+      "description": "State the fix. Don't apply it yet — let the user (or a separate craftbook) decide.",
+      "prompt": "Now the easy part. State the fix in plain language:\n\n- What file/function changes?\n- What's the new behavior?\n- What did NOT change (so the user knows you didn't gold-plate)?\n- What test would catch this regressing?\n\nDo NOT apply the fix unless the user explicitly asks. Investigation lives separate from edit-the-code so the diff stays minimal and reviewable. Advance.",
+      "suggestedRole": "developer",
+      "next": "save-learning"
+    },
+    {
+      "id": "save-learning",
+      "name": "Save learning",
+      "description": "Stamp the (symptom → root cause → fix) triple into project memory so future investigations find it.",
+      "prompt": "Run the `save-learning` script with the symptom, root cause, and proposed fix. It saves them to project memory with appropriate tags so `search-prior` finds them next time.\n\nThen report DONE with a one-line summary: 'Investigated <symptom>; root cause: <cause>; fix proposed: <fix>.'",
+      "suggestedRole": "developer",
+      "onExit": {
+        "name": "save-learning",
+        "autoAdvanceWhen": {
+          "op": "ok"
+        }
+      },
+      "terminal": true
+    }
+  ],
+  "scripts": {
+    "search-prior": "import { defineScript, gezel } from '@bendyline/gezel-sdk';\n\nexport const meta = defineScript({\n  name: 'search-prior',\n  description:\n    'Search project memory for prior investigations matching a symptom signature. Stamps {matches: number, hits: [{text, score}]}.',\n  inputs: {\n    symptom: {\n      type: 'string',\n      description: 'Short symptom description (1-3 sentences). Used as the search query.',\n      required: true,\n    },\n  },\n  outputs: {\n    matches: { type: 'number', description: 'Number of memory hits returned.' },\n    hits: {\n      type: 'array',\n      description: 'Top matches, each with text + score.',\n      itemType: 'object',\n    },\n  },\n  requires: ['memory.read'],\n});\n\ninterface MemoryHit {\n  text: string;\n  score: number;\n}\n\nasync function main(): Promise<void> {\n  const input = gezel.input as { symptom: string };\n  const query = `investigation: ${input.symptom}`;\n  const results = (await gezel.memory.search(query)) as MemoryHit[];\n  const filtered = (results ?? []).filter(\n    (r): r is MemoryHit => Boolean(r) && typeof r.text === 'string' && typeof r.score === 'number',\n  );\n  gezel.log(`Memory search for \"${query}\" returned ${filtered.length} hit(s)`);\n  gezel.output({ matches: filtered.length, hits: filtered.slice(0, 5) });\n}\n\nawait main();\n",
+    "save-learning": "import { defineScript, gezel } from '@bendyline/gezel-sdk';\n\nexport const meta = defineScript({\n  name: 'save-learning',\n  description:\n    'Stamp a (symptom → root cause → fix) investigation triple into project memory so future `search-prior` queries find it.',\n  inputs: {\n    symptom: { type: 'string', description: 'Observable failure.', required: true },\n    rootCause: { type: 'string', description: 'Root cause in one sentence.', required: true },\n    fix: { type: 'string', description: 'Proposed fix.', required: true },\n    files: {\n      type: 'string',\n      description: 'Comma-separated list of files touched (or expected to be touched).',\n    },\n  },\n  outputs: {\n    ok: { type: 'boolean', description: 'True on successful save.' },\n  },\n  requires: ['memory.write'],\n});\n\nasync function main(): Promise<void> {\n  const input = gezel.input as {\n    symptom: string;\n    rootCause: string;\n    fix: string;\n    files?: string;\n  };\n  const text = [\n    'investigation:',\n    `symptom: ${input.symptom}`,\n    `root cause: ${input.rootCause}`,\n    `fix: ${input.fix}`,\n    ...(input.files ? [`files: ${input.files}`] : []),\n  ].join('\\n');\n  await gezel.memory.save(text, {\n    kind: 'investigation',\n    ...(input.files ? { files: input.files } : {}),\n  });\n  gezel.log('Saved investigation to memory.');\n  gezel.output({ ok: true });\n}\n\nawait main();\n"
+  },
+  "version": "1.1.2",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

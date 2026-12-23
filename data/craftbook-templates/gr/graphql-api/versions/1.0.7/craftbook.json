@@ -1,0 +1,452 @@
+{
+  "id": "graphql-api",
+  "name": "GraphQL API",
+  "description": "Build a GraphQL API with a typed schema (SDL), resolvers, queries, mutations, and input validation. Designs the schema FIRST — types, fields, nullability, query/mutation operations, and the resolver-to-data mapping — because in GraphQL the schema IS the contract, then implements resolvers, then writes operation tests covering each query, mutation, and error. Covers GraphQL schema definition language, resolvers, nullable vs non-null fields, mutations, query arguments, N+1 awareness, and error handling.",
+  "entryStepId": "schema-design",
+  "triggers": [
+    "build a graphql api",
+    "graphql schema and resolvers",
+    "create a graphql server",
+    "graphql endpoint"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "A runnable GraphQL API for the domain the person described: a typed schema with deliberate nullability, a working resolver for every query and mutation, and validated input, proven by passing tests that run real operations.",
+    "deliverables": [
+      {
+        "id": "api",
+        "path": "src/schema.js",
+        "kind": "code-module",
+        "description": "The API in one runnable source file: the schema (SDL string or schema-builder calls) with object types, input types, Query and Mutation operations, plus their resolvers, input validation and data store"
+      },
+      {
+        "id": "tests",
+        "path": "src/schema.test.js",
+        "kind": "code-with-tests",
+        "description": "Runnable, self-contained tests that execute real GraphQL operations against the schema in src/schema.js"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "api-module",
+        "kind": "acceptance",
+        "text": "src/schema.js is a complete JavaScript file that parses, its imports resolve, and it defines the \"Query\" operations",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "src/schema.js",
+            "bytes": 200
+          },
+          {
+            "kind": "sniff",
+            "file": "src/schema.js",
+            "sniff": "nonempty"
+          },
+          {
+            "kind": "esmImports",
+            "file": "src/schema.js"
+          },
+          {
+            "kind": "sourceParses",
+            "file": "src/schema.js"
+          },
+          {
+            "kind": "contains",
+            "file": "src/schema.js",
+            "pattern": "query",
+            "flags": "i",
+            "label": "Query operations"
+          }
+        ]
+      },
+      {
+        "id": "test-file",
+        "kind": "acceptance",
+        "text": "src/schema.test.js parses and holds real tests that assert on results",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "src/schema.test.js",
+            "bytes": 200
+          },
+          {
+            "kind": "sniff",
+            "file": "src/schema.test.js",
+            "sniff": "nonempty"
+          },
+          {
+            "kind": "sourceParses",
+            "file": "src/schema.test.js"
+          },
+          {
+            "kind": "contains",
+            "file": "src/schema.test.js",
+            "pattern": "assert|expect|should|\\bt\\.\\w+\\(",
+            "flags": "i",
+            "label": "test assertions"
+          }
+        ]
+      },
+      {
+        "id": "data-store",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Data lives in the database the person named, or in an in-memory store when they named none",
+        "judge": {
+          "rubric": "Does the API use the data store the person asked for, or an in-memory store if none was specified?"
+        }
+      },
+      {
+        "id": "schema-fit",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The types, fields, arguments and input types cover what was asked, and each field is nullable (`String`) or non-null (`String!`) for a reason",
+        "judge": {
+          "rubric": "Does the schema cover every requested type and operation, with nullability that fits what each field can really return?"
+        }
+      },
+      {
+        "id": "resolvers",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Every Query and Mutation field has a resolver that returns its declared type; non-null fields are always populated, and a lookup that finds nothing returns null where the schema allows it",
+        "judge": {
+          "rubric": "Does every query and mutation have a working resolver that honors its declared type and nullability, including for missing records?"
+        }
+      },
+      {
+        "id": "validation",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Mutations validate input before changing any data; invalid input returns a typed GraphQL error with a clear message, never a crash or a partial write",
+        "judge": {
+          "rubric": "Does every mutation reject invalid input with a clear, typed GraphQL error before any data changes?"
+        }
+      },
+      {
+        "id": "n-plus-one",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Nested list fields avoid a separate data fetch per parent item (the N+1 problem) when the store makes fetches costly",
+        "judge": {
+          "rubric": "Do nested resolvers avoid N+1 fetches, or is the store one where they carry no real cost?"
+        }
+      },
+      {
+        "id": "test-coverage",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Tests cover each query's shape and allowed nulls, each mutation's success and invalid-input error, a non-null field never resolving to null, and a create-then-query round trip",
+        "judge": {
+          "rubric": "Do the tests execute real operations covering every query, every mutation's success and error paths, non-null fields, and a create-then-query round trip?"
+        }
+      },
+      {
+        "id": "tests-pass",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The whole test file was run against the finished code and passes; any failure or test that could not be run is reported, not hidden",
+        "judge": {
+          "rubric": "Was src/schema.test.js actually run against the final src/schema.js, with every test passing?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "schema-design",
+      "name": "Schema design",
+      "description": "lock the SDL types, queries, mutations, nullability",
+      "prompt": "Design the GraphQL schema before any resolver code — in GraphQL the schema is the contract. Step 1: Define the object types and their fields in SDL, deciding nullability (`String` vs `String!`) deliberately for each field. Step 2: Define the root `Query` operations (what can be read) and `Mutation` operations (what can be changed), with their argument types and input types. Step 3: For each operation, note which data source/store backs it and what a resolver must return. Step 4: Decide error handling: which conditions return null vs throw a typed GraphQL error, and the shape of user-facing errors. Step 5: Write a numbered acceptance-criteria checklist of 5-9 items (e.g. 'querying user(id) returns the user or null', 'createUser mutation validates input and returns the created node', 'a non-null field never resolves to null', 'invalid input yields a GraphQL error, not a crash'). `write_task_note` the SDL + checklist and write the same to the produces path. No resolvers yet.\n\nThe deliverable `{{workPath}}/schema-design.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "planner",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "{{workPath}}/schema-design.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/schema-design.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/schema-design.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "schema-design",
+        "maxAttempts": 3
+      },
+      "next": "build"
+    },
+    {
+      "id": "build",
+      "name": "Build resolvers",
+      "description": "implement the schema + resolvers",
+      "prompt": "Implement the GraphQL server in a single runnable source file. Step 1: Declare the schema exactly as designed (SDL string or schema-builder calls) — same types, fields, nullability, operations. Step 2: Write a resolver for every Query and Mutation field; resolvers must honor the declared return types and nullability. Step 3: Validate mutation inputs before mutating; on invalid input throw a typed GraphQL error with a clear message. Step 4: Use an in-memory store if no DB was specified, and make sure non-null fields are always populated. On a loop-back, fix only the named gaps without regressing working resolvers. `write_task_note` the file path and which criteria now pass.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "src/schema.js",
+        "minBytes": 1,
+        "sniff": "nonempty"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "src/schema.js",
+            "bytes": 200
+          },
+          {
+            "kind": "sniff",
+            "file": "src/schema.js",
+            "sniff": "nonempty"
+          },
+          {
+            "kind": "esmImports",
+            "file": "src/schema.js"
+          },
+          {
+            "kind": "sourceParses",
+            "file": "src/schema.js"
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 3
+      },
+      "next": "test"
+    },
+    {
+      "id": "test",
+      "name": "Write operation tests",
+      "description": "test each query, mutation, and error",
+      "prompt": "Write tests that execute real GraphQL operations against the schema. Step 1: For each Query, assert the returned shape matches the SDL (including nulls where allowed). Step 2: For each Mutation, assert the happy path returns the created/updated node, then assert invalid input produces a GraphQL error rather than a crash. Step 3: Add a test proving a non-null field never resolves to null. Step 4: Add a create-then-query round-trip to prove state wiring. Make tests runnable and self-contained. `write_task_note` the test file path and pass/fail count.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "advanceWhen": {
+        "file": "src/schema.test.js",
+        "minBytes": 1,
+        "sniff": "nonempty"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "src/schema.js",
+            "bytes": 200
+          },
+          {
+            "kind": "sniff",
+            "file": "src/schema.js",
+            "sniff": "nonempty"
+          },
+          {
+            "kind": "esmImports",
+            "file": "src/schema.js"
+          },
+          {
+            "kind": "sourceParses",
+            "file": "src/schema.js"
+          }
+        ],
+        "onReject": "test",
+        "maxAttempts": 4
+      },
+      "next": "evaluate"
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Run the tests and execute sample operations. For EACH acceptance criterion: confirm queries return the SDL-correct shape and nullability, confirm mutations validate input and return the right node, confirm invalid input yields a typed GraphQL error (not a crash), and confirm non-null fields are never null. Write PASS/FAIL per criterion.\n\nThen record your verdict — this is the whole point of the loop:\n\n1. If any criterion fails, first write the specific gaps to the task notes with `write_task_note`: which file, which part, and what is missing. The \"Build resolvers\" step reads them when it fixes the work.\n2. When you have graded every criterion, write `{{workPath}}/verdict.md` with `write_artifact`. One line per criterion and no preamble: the criterion, its one-line reason, then PASS or FAIL as the last word on the line. Writing verdict.md completes this step.\n\nThe runtime routes on the verdict: every line PASS moves the task to \"Finish\"; any FAIL sends it back to \"Build resolvers\" to fix those gaps, and a review that keeps failing pauses the task for the user. Mark a criterion PASS only when it is met. The build phase's completion gate already blocked a grossly-incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "consumes": [
+        {
+          "file": "src/schema.js"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bPASS\\b(?!\\s*/)",
+            "label": "the verdict marks its criteria PASS",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bFAIL\\b(?!\\s*/)",
+            "label": "no criterion is marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "build",
+        "maxAttempts": 3
+      },
+      "next": "finish"
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "terminal": true
+    }
+  ],
+  "version": "1.0.7",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

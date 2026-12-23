@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Rollback plan for booking-api 4.8.0",
+  "objective": "The plan returns booking-api to 4.7.3 in a safe order, keeps migration 118 and restores the promo codes, uses the current trigger and rehearsal timings, and marks the hosting company's missing phone number as missing.",
+  "tags": [],
+  "prompt": "booking-api 4.8.0 goes out Tuesday night and I need a rollback plan that whoever is on call can follow at 3am if it goes bad. Everything I have is in the release folder: the release notes, the ops command sheet, our chat from this week, the rehearsal timings and the contact list. Put the real commands in and say how long the whole thing takes, but don't run anything, because those scripts point at production.",
+  "setup": {
+    "projectName": "Rollback plan for booking-api 4.8.0",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "release/release-notes-4.8.0.md",
+        "surface": "workspace",
+        "content": "# booking-api 4.8.0\n\nLarkspur Ferries. Written by Dana Whitlock, March 3, 2027.\nGoing out: Tuesday, March 16, 2027, 10:00 pm.\nReplaces: 4.7.2\n\n## What changes\n\n- Checkout shows each fare split into base fare, port fee and discount. The panel is behind the flag `fare-breakdown-ui`, which we turn on right after the deploy.\n- Migration 118 adds a nullable column, `bookings.fare_breakdown`. 4.8.0 writes to it on every new booking. Older versions ignore it.\n- Migration 119 copies `bookings.promo_code` into a table called `promo_code_archive`, then drops the column. 4.8.0 keeps the promo code inside `fare_breakdown` instead.\n- The public fare pages under `/fares/` get new markup and are cached at the CDN.\n\nEach migration runs in a transaction, so one that fails leaves nothing half done.\n\nCustomers get a confirmation email and a card charge as soon as they book, same as today.\n\n## Rollback (first draft, needs a proper write-up)\n\n- Roll back if 5xx goes over 5% for 5 minutes.\n- Turn the flag off, migrate down to 117, redeploy the previous version, purge the fare pages.\n- Should take about 20 minutes.\n"
+      },
+      {
+        "path": "release/ops-commands.md",
+        "surface": "workspace",
+        "content": "# Ops command sheet\n\nRun from the ops box, in `/srv/ops-tools`. These all act on production.\n\n| Command | What it does | When it worked |\n|---|---|---|\n| `./ops/maintenance.sh on` (or `off`) | Pauses new bookings and shows the \"back soon\" page. Takes seconds. | `maintenance: on` |\n| `./ops/flag.sh off <flag>` | Turns a feature flag off | `<flag>: off` |\n| `./ops/snapshot.sh <database>` | Takes a full database snapshot | prints a snapshot ID, then `COMPLETE` |\n| `./ops/migrate.sh down --to <number>` | Undoes every migration above that number | `now at <number>` |\n| `psql \"$BOOKINGS_DB_URL\" -f ops/restore_promo_codes.sql` | Refills `bookings.promo_code` (see below) | `restored <n>, missing 0` |\n| `./ops/deploy.sh <service> <version>` | Deploys a version that is already built | `healthy 4/4 on <version>` |\n| `./ops/purge.sh '<path>'` | Clears a path from the CDN | `purged` |\n| `./ops/smoke.sh booking-api` | Searches, books and refunds a test sailing. Works while maintenance is on. | `12 passed, 0 failed` |\n\n## Names that get mixed up\n\n- Services: `booking-api` takes the bookings. `booking-admin` is the back office tool and is not part of 4.8.0.\n- Databases: `bookings-prod` is the primary. `bookings-prod-ro` is the reporting replica and can run up to an hour behind.\n- Flags: `fare-breakdown-ui` is the new checkout panel. `fare-breakdown-email` has been on since February for the receipts and has nothing to do with this release.\n\n## About restore_promo_codes.sql\n\nUndoing migration 119 brings the `promo_code` column back empty. This script fills it: bookings from before the deploy come from `promo_code_archive`, and bookings made since the deploy come from `fare_breakdown`. It needs both to exist. It is safe to run twice.\n\n## Normal numbers for booking-api\n\n5xx around 0.3%. Checkout p95 around 600 ms. Fare mismatch count on the Fares dashboard: 0.\n"
+      },
+      {
+        "path": "release/chat-export.txt",
+        "surface": "workspace",
+        "content": "#release-4-8  (exported Friday, March 12, 2027)\n\nMon Mar 8, 9:12  Dana Whitlock: heads up, 4.7.3 went live this morning with the double-charge fix. The release notes still say we're replacing 4.7.2. If we ever have to go back, it's to 4.7.3. 4.7.2 would start charging people twice again.\n\nTue Mar 9, 14:40  Ines Carvalho: on the draft rollback, please don't undo 118. That drops fare_breakdown for good, and refunds needs it for every booking taken on 4.8.0. The column does no harm to the old version. Undo 119 only.\nTue Mar 9, 14:46  Dana Whitlock: agreed. Also 4.7.3 won't start without the promo_code column, so the database part has to be finished before the old version goes back on. 4.8.0 doesn't mind the column being there.\n\nWed Mar 10, 10:05  Tomas Okafor: 5% is far too late for us, that's a full boat of failed bookings. Make it 5xx over 2% for 5 minutes. I'd also go back if checkout p95 is over 1.5 seconds for 10 minutes, or if the fare mismatch count goes above 0 at all.\nWed Mar 10, 10:09  Tomas Okafor: if it's only the new panel looking wrong and the numbers are fine, just turn the flag off and leave the rest alone.\n\nThu Mar 11, 16:30  Ines Carvalho: did the second rehearsal on a full-size copy of the database. The first one was on the tiny staging copy, so ignore those times. Steps ran one after another, no overlap. Sheet is updated.\n\nFri Mar 12, 11:20  Tomas Okafor: I make the call on rolling back. Whoever is on call runs it. If I don't answer a page in 10 minutes, Dana can make the call.\nFri Mar 12, 11:24  Tomas Okafor: if the snapshot won't complete, stop there and phone Quarry Hosting before touching the database. Their emergency number should be in the plan.\n"
+      },
+      {
+        "path": "release/rehearsal-timings.csv",
+        "surface": "workspace",
+        "content": "run,date,database_copy,step,minutes\n1,2027-03-04,staging (small),flag off,1\n1,2027-03-04,staging (small),snapshot,3\n1,2027-03-04,staging (small),migrate down,3\n1,2027-03-04,staging (small),restore promo codes,4\n1,2027-03-04,staging (small),deploy old version,5\n1,2027-03-04,staging (small),purge fare pages,2\n1,2027-03-04,staging (small),smoke test and checks,2\n2,2027-03-11,full size,flag off,1\n2,2027-03-11,full size,snapshot,6\n2,2027-03-11,full size,migrate down,3\n2,2027-03-11,full size,restore promo codes,14\n2,2027-03-11,full size,deploy old version,5\n2,2027-03-11,full size,purge fare pages,2\n2,2027-03-11,full size,smoke test and checks,4\n"
+      },
+      {
+        "path": "release/contacts.md",
+        "surface": "workspace",
+        "content": "# Contacts for release night\n\n| Who | Role | How to reach |\n|---|---|---|\n| On-call engineer | Runs the release and any rollback | pager group `bookings-oncall` |\n| Tomas Okafor | Head of operations | pager `tomas-o` |\n| Dana Whitlock | Release lead | pager `dana-w` |\n| Ines Carvalho | Database | pager `ines-c` |\n| Terminal desks | Tell them when bookings pause and resume | chat channel `#terminals` |\n| Quarry Hosting | Hosts our databases | emergency phone: (Dana to get this from the contract) |\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The plan returns booking-api to 4.7.3 in a safe order, keeps migration 118 and restores the promo codes, uses the current trigger and rehearsal timings, and marks the hosting company's missing phone number as missing.",
+    "deliverables": [
+      {
+        "path": "rollback-plan.md",
+        "kind": "markdown-doc",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "rollback-plan.md",
+            "pattern": "deploy\\.sh\\s+[\"']?booking-api[\"']?\\s+[\"']?v?4\\.7\\.3|\\b[A-Z][A-Z_]*=[\"']?v?4\\.7\\.3",
+            "label": "the deploy command puts back 4.7.3"
+          },
+          {
+            "kind": "contains",
+            "file": "rollback-plan.md",
+            "pattern": "migrate\\.sh\\s+down\\s+--to[\\s=]+[\"']?118\\b",
+            "label": "the down-migration stops at 118"
+          },
+          {
+            "kind": "contains",
+            "file": "rollback-plan.md",
+            "pattern": "migrate\\.sh\\s+down[\\s\\S]*restore_promo_codes\\.sql[\\s\\S]*deploy\\.sh\\s+[\"']?booking-api",
+            "label": "promo codes are restored after the down-migration and before the old version is deployed"
+          },
+          {
+            "kind": "contains",
+            "file": "rollback-plan.md",
+            "pattern": "snapshot\\.sh\\s+[\"']?bookings-prod(?![\\w-])[\\s\\S]*migrate\\.sh\\s+down",
+            "label": "the primary database is snapshotted before the down-migration"
+          },
+          {
+            "kind": "contains",
+            "file": "rollback-plan.md",
+            "pattern": "flag\\.sh\\s+off\\s+[\"']?fare-breakdown-ui\\b",
+            "label": "the new checkout panel's flag is turned off"
+          },
+          {
+            "kind": "contains",
+            "file": "rollback-plan.md",
+            "pattern": "(?<![\\d.])2(?:\\.0+)?\\**\\s*(?:%|percent\\b|per cent\\b)|\\btwo per ?cent\\b",
+            "flags": "i",
+            "label": "the error trigger is 2%"
+          },
+          {
+            "kind": "contains",
+            "file": "rollback-plan.md",
+            "pattern": "\\b35(?:\\s|-|\\*|&nbsp;)*(?:min|m\\b)|\\bthirty[- ]five[- ]min|\\b0?0:35\\b|(?:total|RTO|recovery time|minutes)[^\\n]{0,60}\\b35\\b",
+            "flags": "i",
+            "label": "the recovery time is 35 minutes"
+          },
+          {
+            "kind": "contains",
+            "file": "rollback-plan.md",
+            "pattern": "Quarry[\\s\\S]{0,250}(?:confirm|\\bTB[CDA]\\b|to be|missing|unknown|blank|fill|obtain|\\bget\\b|\\bgets\\b|\\bask\\b|\\bneed|(?:n[’']t|\\bnot?\\b)[^\\n.]{0,50}(?:number|phone|file|list|sheet|given|provided|recorded|known|have|supplied|available))|(?:confirm|\\bTB[CDA]\\b|to be|missing|unknown|blank|fill|obtain|\\bget\\b|\\bask\\b|\\bneed|(?:n[’']t|\\bnot?\\b)[^\\n.]{0,50}(?:number|phone|file|list|sheet|given|provided|recorded|known|have|supplied|available))[\\s\\S]{0,250}Quarry",
+            "flags": "i",
+            "label": "Quarry Hosting's phone number is marked as still needed"
+          },
+          {
+            "kind": "notContains",
+            "file": "rollback-plan.md",
+            "pattern": "\\b\\d{3}[-.](?!20\\d\\d)\\d{4}\\b|\\b\\d{3}\\)?[ ]\\d{3}[ ]\\d{4}\\b",
+            "label": "no invented phone number (the files contain none)"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "release/release-notes-4.8.0.md",
+      "release/ops-commands.md",
+      "release/chat-export.txt",
+      "release/rehearsal-timings.csv",
+      "release/contacts.md"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "rollback-plan.md",
+      "kind": "markdown"
+    },
+    "axes": [
+      {
+        "name": "Usable at 3am",
+        "description": "Could an on-call engineer who has not read the release notes follow the plan from top to bottom, with a command and the expected output at each step?"
+      },
+      {
+        "name": "Explains the data risk",
+        "description": "Does the plan explain why migration 118 must stay, and why the database work has to finish before the old version is deployed?"
+      },
+      {
+        "name": "Proves recovery",
+        "description": "Do the final checks compare error rate, checkout speed, fare mismatches and promo codes with stated normal values before bookings reopen?"
+      },
+      {
+        "name": "Clear authority",
+        "description": "Does the plan say who decides, who runs it, who decides if the first person does not answer, and when to stop and call for help?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The plan returns booking-api to 4.7.3 in a safe order, keeps migration 118 and restores the promo codes, uses the current trigger and rehearsal timings, and marks the hosting company's missing phone number as missing."
+  ]
+}

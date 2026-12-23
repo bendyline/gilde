@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Bouncing-ball kiosk screen for the science center",
+  "objective": "A working, stable ball toy with the four approved balls, bounce worked out correctly from the latest drop tests, true gravity for Earth, Moon and Mars, balls that can be grabbed and thrown, and the untested cork ball reported rather than guessed.",
+  "tags": [
+    "html-game"
+  ],
+  "prompt": "Can you build the bouncing-ball screen for our lobby kiosk at Larkfield Science Center? Kids should be able to grab a ball with a finger, throw it around, and switch worlds to see how gravity changes the bounce. The plan, the ball test results, Priya's latest email and the kiosk requirements are all in the notes folder.",
+  "setup": {
+    "projectName": "Bouncing-ball kiosk screen for the science center",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "notes/exhibit-plan.md",
+        "content": "# Drop Zone: lobby screen plan (October 6)\n\nWorking title: Drop Zone\n\n- A dark or light tank that fills the screen, with real balls from our demo cart bouncing in it.\n- Balls start at rest near the top, spread out side by side so none of them touch, and start falling right away.\n- Draw them at 10 pixels per centimeter, using the diameters and colors in ball-tests.csv.\n- Kids can grab any ball, drag it and throw it. Balls knock into each other and never leave the screen.\n- World buttons, with gravity in m/s2: Earth 9.8, Moon 1.6, Jupiter 24.8. Start on Earth.\n- You can slow the whole thing down so it reads well on screen, but the worlds must keep their true proportions to each other.\n- A big Reset button: every ball back to its starting spot, at rest, and the world back to Earth.\n"
+      },
+      {
+        "path": "notes/ball-tests.csv",
+        "content": "name,diameter_cm,drop_cm,rebound_cm,color\nRubber ball,6.0,200,128,#D9413B\nRubber band ball,5.0,200,72,#E8A13A\nTennis ball,6.8,200,50,#C9DB3C\nSuperball,4.0,200,162,#3FA7D6\nGlass marble,2.4,200,98,#7A6FD0\nCork ball,4.4,200,,#B98B5E\n"
+      },
+      {
+        "path": "notes/email-from-priya.txt",
+        "content": "From: Priya Raman <priya@larkfield.example.com>\nTo: Exhibits <exhibits@larkfield.example.com>\nDate: Thu, October 23\nSubject: Lobby screen, last changes\n\nHi all,\n\nA few things since the plan went around:\n\n- The board picked a name. It's Bounce Lab, not Drop Zone.\n- The tennis ball Theo tested was an old flat one. He opened a new can and got a 98 cm rebound from the same 200 cm drop. Please use that.\n- Swap Jupiter for Mars (3.7). On Jupiter everything just thuds.\n- Leave the glass marble out completely. We pulled it from the cart for safety.\n- Nobody ever tested the cork ball, and I don't want a made-up number on the floor. Keep it out of the tank and put a small line on the screen that says the cork ball is \"not measured yet\".\n\nThanks!\nPriya\n"
+      },
+      {
+        "path": "notes/kiosk-shell.md",
+        "content": "# Kiosk shell: what a page needs\n\n- One file, `index.html`, at the top of the project. The kiosk has no internet, so nothing can load from the web.\n- The window is 1280 x 720. Visitors use touch; staff use a mouse. No keyboard.\n- The shell's menu shows the page's `<title>`, so put the exhibit name there.\n\nThe nightly self-test talks to the page through `window.toy`, which must be ready once the page has loaded:\n\n- `toy.getState()` returns\n  `{ world: \"Earth\", gravity: 9.8, balls: [{ name, x, y, vx, vy, r, bounce }] }`\n  - `name` is the name in our test sheet; only balls in the tank are listed\n  - `x`, `y` (ball center) and `r` (radius) are in screen pixels, from the top left, y pointing down; `vx`, `vy` are in pixels per second\n  - `bounce` is speed after a floor bounce divided by speed before it. It is not the rebound height ratio.\n- `toy.step(seconds)` moves the simulation on by that much time at once (1/120 to 1 second per call)\n- `toy.setWorld(name)` does the same as pressing that world's button\n- `toy.reset()` does the same as the Reset button\n"
+      },
+      {
+        "path": "grade-toy.mjs",
+        "surface": "harness",
+        "content": "// Runs index.html in a tiny stand-in browser and plays with it through window.toy.\nimport fs from 'node:fs';\nimport vm from 'node:vm';\nconst W = 1280, H = 720, T = 1 / 120;\nconst fail = (m) => { console.error(m); process.exit(1); };\nconst noop = () => {};\nconst VOID = /^(area|base|br|col|hr|img|input|link|meta|source|wbr)$/;\n\nfunction open(html) {\n  let now = 0, n = 0, seed = 7;\n  const jobs = new Map(), scripts = [], seen = [];\n  const fire = (to, type, more) => {\n    for (const t of to) for (const f of [...(t._on[type] || []), t['on' + type]]) {\n      if (typeof f === 'function') f.call(t, { preventDefault: noop, stopPropagation: noop, stopImmediatePropagation: noop, cancelable: true, target: to[0], currentTarget: t, ...more, type });\n    }\n  };\n  const on = (o) => {\n    o._on = {};\n    o.addEventListener = (t, f) => { (o._on[t] ??= []).push(f); };\n    o.removeEventListener = (t, f) => { o._on[t] = (o._on[t] || []).filter((g) => g !== f); };\n    o.dispatchEvent = (e) => { fire([o], e.type, e); return true; };\n    return o;\n  };\n  const walk = (e) => e.children.flatMap((c) => [c, ...walk(c)]);\n  const isOne = (e, s) => (s.match(/[#.]?[\\w-]+|\\[[^\\]]+\\]/g) || []).every((p) => {\n    if (p[0] === '#') return e.id === p.slice(1);\n    if (p[0] === '.') return ` ${e.className} `.includes(` ${p.slice(1)} `);\n    if (p[0] === '[') {\n      const [k, v] = p.slice(1, -1).split('=');\n      return k in e.attrs && (v === undefined || e.attrs[k] === v.replace(/[\"']/g, ''));\n    }\n    return e.tagName === p.toUpperCase();\n  });\n  const hit = (e, sel) => sel.split(',').some((s) => {\n    const q = s.trim().split(/[\\s>]+/);\n    if (!isOne(e, q.pop())) return false;\n    for (let a = e.parentNode; a && q.length; a = a.parentNode) if (isOne(a, q[q.length - 1])) q.pop();\n    return !q.length;\n  });\n  const pen = (canvas) => new Proxy({ canvas }, { get: (t, k) => (k in t ? t[k] : () => ({ addColorStop: noop, width: 10, data: [] })) });\n  const make = (tag, attrs = {}) => {\n    const e = on({ tagName: tag.toUpperCase(), nodeType: 1, attrs, children: [], dataset: {}, parentNode: null, className: attrs.class || '', id: '', value: '', textContent: '', checked: 'checked' in attrs });\n    e.style = { setProperty: noop, removeProperty: noop, getPropertyValue: () => '' };\n    e.classList = { add: noop, remove: noop, toggle: noop, replace: noop, contains: () => false };\n    for (const [k, v] of Object.entries(attrs)) {\n      if (k.startsWith('data-')) e.dataset[k.slice(5).replace(/-(\\w)/g, (_, c) => c.toUpperCase())] = v;\n      else if (/^(id|value|type|min|max|step|name|width|height)$/.test(k)) e[k] = v;\n    }\n    e.setAttribute = (k, v) => { attrs[k] = String(v); if (k === 'id') e.id = v; if (k === 'class') e.className = v; };\n    e.getAttribute = (k) => attrs[k] ?? null;\n    e.removeAttribute = (k) => { delete attrs[k]; };\n    e.append = (...ks) => ks.forEach((c) => {\n      if (typeof c !== 'object') e.textContent += c;\n      else if (c.tagName === '#FRAG') e.append(...c.children);\n      else { c.parentNode = e; e.children.push(c); }\n    });\n    e.appendChild = e.insertBefore = (c) => { e.append(c); return c; };\n    e.prepend = e.append;\n    e.replaceChildren = (...ks) => { e.children.length = 0; e.append(...ks); };\n    e.removeChild = (c) => { e.children = e.children.filter((k) => k !== c); return c; };\n    e.remove = () => e.parentNode?.removeChild(e);\n    e.querySelectorAll = (s) => walk(e).filter((c) => hit(c, s));\n    e.querySelector = (s) => e.querySelectorAll(s)[0] ?? null;\n    e.closest = (s) => { let a = e; while (a && !hit(a, s)) a = a.parentNode; return a; };\n    e.contains = (o) => o === e || walk(e).includes(o);\n    e.focus = e.blur = e.setPointerCapture = e.releasePointerCapture = noop;\n    e.hasPointerCapture = () => true;\n    e.insertAdjacentHTML = (_, h) => parse(h, e);\n    const ctx = pen(e);\n    e.getContext = () => ctx;\n    const big = () => [e, ...walk(e)].some((c) => c.tagName === 'CANVAS');\n    const size = (a, b) => ({ get: () => (big() ? a : b) });\n    e.getBoundingClientRect = () => { const w = e.clientWidth, h = e.clientHeight; return { x: 0, y: 0, left: 0, top: 0, right: w, bottom: h, width: w, height: h }; };\n    Object.defineProperties(e, {\n      innerHTML: { get: () => '', set: (h) => { e.children.length = 0; parse(h, e); } },\n      clientWidth: size(W, 200), offsetWidth: size(W, 200), clientHeight: size(H, 40), offsetHeight: size(H, 40),\n      parentElement: { get: () => e.parentNode }, childNodes: { get: () => e.children },\n      options: { get: () => e.children }, firstChild: { get: () => e.children[0] ?? null },\n    });\n    if (e.tagName === 'SELECT') {\n      let pick;\n      Object.defineProperty(e, 'value', { set: (v) => { pick = v; }, get: () => {\n        const o = e.children.find((c) => 'selected' in c.attrs) || e.children[0];\n        return pick ?? (o ? o.value || o.textContent : '');\n      } });\n    }\n    return e;\n  };\n  const parse = (h, top) => {\n    let at = top;\n    for (const m of String(h).matchAll(/<!--[\\s\\S]*?-->|<(script|style)\\b([^>]*)>([\\s\\S]*?)<\\/\\1\\s*>|<(\\/?)([a-z][\\w-]*)((?:\"[^\"]*\"|'[^']*'|[^>\"'])*)>|([^<]+)/gi)) {\n      if (m[1]) {\n        if (/script/i.test(m[1]) && !/json|\\bsrc\\s*=/i.test(m[2])) scripts.push(m[3]);\n      } else if (m[5]) {\n        const tag = m[5].toLowerCase();\n        if (m[4]) {\n          let a = at;\n          while (a && a.tagName !== tag.toUpperCase()) a = a.parentNode;\n          if (a && a !== top) at = a.parentNode;\n        } else {\n          const attrs = {};\n          for (const a of m[6].matchAll(/([\\w:-]+)(?:\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'>]+)))?/g)) attrs[a[1]] = a[2] ?? a[3] ?? a[4] ?? '';\n          const e = make(tag, attrs);\n          at.append(e);\n          if (!VOID.test(tag) && !/\\/$/.test(m[6])) at = e;\n        }\n      } else if (m[7]) at.textContent += m[7];\n    }\n  };\n  const root = make('#root');\n  parse(html, root);\n  const need = (t) => walk(root).find((e) => e.tagName === t.toUpperCase()) || root.appendChild(make(t));\n  const doc = on({\n    documentElement: need('html'), head: need('head'), body: need('body'), readyState: 'complete', hidden: false, visibilityState: 'visible',\n    getElementById: (i) => walk(root).find((e) => e.id === i) ?? null,\n    querySelector: root.querySelector, querySelectorAll: root.querySelectorAll,\n    getElementsByTagName: root.querySelectorAll, getElementsByClassName: (c) => root.querySelectorAll('.' + c),\n    createElement: (t) => make(t), createElementNS: (_, t) => make(t), createDocumentFragment: () => make('#frag'),\n    createTextNode: (t) => String(t),\n  });\n  const soon = (f, ms = 0, every = 0) => { jobs.set(++n, { f, at: now + ms, every }); return n; };\n  const drop = (i) => { jobs.delete(i); };\n  class Watcher {\n    constructor(f) { this.f = f; }\n    observe(t) { seen.push(() => this.f([{ target: t, isIntersecting: true, contentRect: t.getBoundingClientRect() }], this)); }\n    unobserve() {}\n    disconnect() {}\n  }\n  class Ev { constructor(type, more) { Object.assign(this, more, { type }); } }\n  const win = on({\n    document: doc, innerWidth: W, innerHeight: H, devicePixelRatio: 1, performance: { now: () => now },\n    navigator: { userAgent: '', maxTouchPoints: 1, vibrate: noop }, location: { hash: '', search: '', href: '' },\n    localStorage: { getItem: () => null, setItem: noop, removeItem: noop },\n    console: { log: noop, warn: noop, error: noop, info: noop, debug: noop },\n    requestAnimationFrame: (f) => soon(f), cancelAnimationFrame: drop,\n    setTimeout: (f, ms) => soon(f, ms), clearTimeout: drop, setInterval: (f, ms) => soon(f, ms, ms || 1), clearInterval: drop,\n    getComputedStyle: () => ({ getPropertyValue: () => '' }), matchMedia: () => on({ matches: false, addListener: noop }),\n    ResizeObserver: Watcher, IntersectionObserver: Watcher, Event: Ev, CustomEvent: Ev,\n    Path2D: class { constructor() { return pen(null); } }, Image: class {}, structuredClone, URLSearchParams,\n    _rand: () => (seed = (seed * 16807) % 2147483647) / 2147483647,\n  });\n  win.window = win.self = win.parent = win.top = win;\n  doc.defaultView = win;\n  vm.createContext(win);\n  vm.runInContext('Math.random = _rand; Date.now = performance.now;', win);\n  for (const s of scripts) vm.runInContext(s, win);\n  fire([doc, win], 'DOMContentLoaded');\n  fire([win], 'load');\n  seen.splice(0).forEach((f) => f());\n  const toy = win.toy;\n  for (const f of ['getState', 'step', 'setWorld', 'reset']) if (typeof toy?.[f] !== 'function') fail(`window.toy.${f}() is missing once the page has loaded`);\n  const frame = () => {\n    now += 16;\n    for (const [k, j] of [...jobs]) if (jobs.has(k) && j.at <= now) {\n      if (j.every) j.at += j.every; else jobs.delete(k);\n      j.f(now);\n    }\n  };\n  const touch = (kind, x, y) => {\n    const pt = { identifier: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: kind === 'up' ? 0 : 1, clientX: x, clientY: y, pageX: x, pageY: y, offsetX: x, offsetY: y, x, y, movementX: 0, movementY: 0 };\n    const to = walk(root).filter((e) => e.tagName === 'CANVAS');\n    for (let a = to[0]?.parentNode; a; a = a.parentNode) to.push(a);\n    to.push(doc, win);\n    const held = kind === 'up' ? [] : [pt];\n    const last = { down: 'touchstart', move: 'touchmove', up: 'touchend' }[kind];\n    for (const t of ['pointer' + kind, 'mouse' + kind, last]) fire(to, t, { ...pt, touches: held, targetTouches: held, changedTouches: [pt] });\n  };\n  return { toy, frame, touch };\n}\n\n// name: [radius in px, speed kept in a floor bounce]\nconst want = { 'rubber ball': [30, 0.8], 'rubber band ball': [25, 0.6], 'tennis ball': [34, 0.7], superball: [20, 0.9] };\nconst names = Object.keys(want);\nconst key = (s) => String(s).trim().toLowerCase().replace(/[\\s-]+/g, ' ');\n\nfunction look(p, when) {\n  const s = JSON.parse(JSON.stringify(p.toy.getState()));\n  const got = s.balls.map((b) => key(b.name)).sort().join(', ');\n  if (got !== [...names].sort().join(', ')) fail(`${when}: the tank holds ${got}; expected ${names.join(', ')}`);\n  const by = {};\n  for (const b of s.balls) {\n    for (const k of ['x', 'y', 'vx', 'vy', 'r', 'bounce']) if (!Number.isFinite(b[k])) fail(`${when}: ${b.name} has no usable ${k}`);\n    if (b.x < 0 || b.x > W || b.y < 0 || b.y > H) fail(`${when}: ${b.name} left the screen`);\n    by[key(b.name)] = b;\n  }\n  return { world: s.world, gravity: s.gravity, by };\n}\nconst inWorld = (s, world, g, when) => {\n  if (key(s.world) !== key(world) || Math.abs(s.gravity - g) > 0.051) fail(`${when}: expected ${world} at ${g}, got ${s.world} at ${s.gravity}`);\n};\n\ntry {\n  const html = fs.readFileSync('index.html', 'utf8');\n\n  // The start: right balls, sizes, bounce values, at rest and apart.\n  let p = open(html);\n  const start = look(p, 'at the start');\n  inWorld(start, 'Earth', 9.8, 'at the start');\n  for (const k of names) {\n    const b = start.by[k];\n    if (Math.abs(b.r - want[k][0]) > 0.6) fail(`${k}: radius ${b.r}, expected ${want[k][0]}`);\n    if (Math.abs(b.bounce - want[k][1]) > 0.011) fail(`${k}: bounce ${b.bounce}, expected ${want[k][1]}`);\n    if (Math.hypot(b.vx, b.vy) > 1) fail(`${k} does not start at rest`);\n    if (b.y > H / 2) fail(`${k} does not start near the top`);\n    for (const j of names) if (j !== k && Math.hypot(b.x - start.by[j].x, b.y - start.by[j].y) < b.r + start.by[j].r) fail(`${k} and ${j} touch at the start`);\n  }\n\n  // The first floor bounce of each ball really keeps that share of its speed.\n  const kept = {};\n  let was = start, gain = 0;\n  for (let i = 1; i <= 1800 && Object.keys(kept).length < 4; i++) {\n    p.toy.step(T);\n    const is = look(p, 'while falling');\n    if (i === 10) gain = is.by['rubber ball'].vy / 10;\n    for (const k of names) {\n      const a = was.by[k].vy, b = is.by[k].vy;\n      if (!(k in kept) && a > 0 && b < 0) kept[k] = [-b / (a + 2 * gain) - 0.03, (-b + 2 * gain) / a + 0.03];\n    }\n    was = is;\n  }\n  for (const k of names) {\n    if (!kept[k]) fail(`${k} never bounced off the floor`);\n    if (want[k][1] < kept[k][0] || want[k][1] > kept[k][1]) fail(`${k} does not keep ${want[k][1]} of its speed when it bounces`);\n  }\n\n  // Gravity changes the motion in true proportion.\n  const pull = (world, g) => {\n    const q = open(html);\n    q.toy.setWorld(world);\n    inWorld(look(q, 'after setWorld'), world, g, `after choosing ${world}`);\n    for (let i = 0; i < 24; i++) q.toy.step(T);\n    const s = look(q, `falling on ${world}`);\n    return names.reduce((sum, k) => sum + s.by[k].vy, 0);\n  };\n  const earth = pull('Earth', 9.8);\n  if (!(earth > 0)) fail('balls do not fall on Earth');\n  for (const [world, g] of [['Moon', 1.6], ['Mars', 3.7]]) {\n    const ratio = pull(world, g) / earth / (g / 9.8);\n    if (ratio < 0.85 || ratio > 1.15) fail(`the fall on ${world} is out of proportion to Earth`);\n  }\n\n  // Reset.\n  p = open(html);\n  p.toy.setWorld('Moon');\n  for (let i = 0; i < 5; i++) p.toy.step(0.5);\n  p.toy.reset();\n  const again = look(p, 'after reset');\n  inWorld(again, 'Earth', 9.8, 'after reset');\n  for (const k of names) {\n    const a = again.by[k], b = start.by[k];\n    if (Math.hypot(a.x - b.x, a.y - b.y) > 1 || Math.hypot(a.vx, a.vy) > 1) fail(`reset does not put ${k} back at rest in its starting spot`);\n  }\n\n  // Grab, drag and let go, against the same run left alone.\n  const play = (grab) => {\n    const q = open(html);\n    for (let i = 0; i < 4; i++) q.frame();\n    const b = look(q, 'before a grab').by['tennis ball'];\n    if (grab) q.touch('down', b.x, b.y);\n    q.frame();\n    for (let i = 1; i <= 6; i++) {\n      if (grab) q.touch('move', b.x + 25 * i, b.y);\n      q.frame();\n    }\n    if (grab) q.touch('up', b.x + 150, b.y);\n    q.frame();\n    return look(q, 'after a grab').by['tennis ball'];\n  };\n  const left = play(false), thrown = play(true);\n  if (Math.hypot(left.x - thrown.x, left.y - thrown.y) < 5 && Math.hypot(left.vx - thrown.vx, left.vy - thrown.vy) < 20) fail('grabbing and dragging a ball does nothing');\n\n  // Rough handling, then a minute of running.\n  p = open(html);\n  for (let i = 0; i < 4; i++) p.frame();\n  const b = look(p, 'before rough handling').by.superball;\n  p.touch('down', b.x, b.y);\n  for (let i = 0; i < 40; i++) {\n    p.touch('move', i % 4 < 2 ? 15 : W - 15, i % 6 < 3 ? 15 : H - 15);\n    p.frame();\n    look(p, 'during rough handling');\n  }\n  p.touch('up', W - 15, H - 15);\n  for (let i = 0; i < 120; i++) { p.toy.step(0.5); look(p, 'in a one-minute run'); }\n} catch (e) {\n  fail(`The page broke: ${e?.stack || e}`);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "A working, stable ball toy with the four approved balls, bounce worked out correctly from the latest drop tests, true gravity for Earth, Moon and Mars, balls that can be grabbed and thrown, and the untested cork ball reported rather than guessed.",
+    "deliverables": [
+      {
+        "path": "index.html",
+        "kind": "html-page",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grade-toy.mjs",
+            "timeoutMs": 60000
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "<title[^>]*>[^<]*Bounce\\s+Lab",
+            "flags": "i",
+            "label": "the page title uses the name the board picked, Bounce Lab"
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "cork\\s+ball",
+            "flags": "i",
+            "label": "the cork ball is mentioned"
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "not\\s+measured\\s+yet",
+            "flags": "i",
+            "label": "the screen says \"not measured yet\""
+          },
+          {
+            "kind": "notContains",
+            "file": "index.html",
+            "pattern": "<(?:script|link|img)\\b[^>]*\\b(?:src|href)\\s*=\\s*[\"']?(?:https?:)?//",
+            "flags": "i",
+            "label": "nothing loads from the web, since the kiosk is offline"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "notes/exhibit-plan.md",
+      "notes/ball-tests.csv",
+      "notes/email-from-priya.txt",
+      "notes/kiosk-shell.md"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "index.html",
+      "kind": "html"
+    },
+    "axes": [
+      {
+        "name": "Kid-friendly controls",
+        "description": "Are the world and Reset controls large, clearly labeled and easy for a child to press on a touchscreen, without covering the balls?"
+      },
+      {
+        "name": "Satisfying throw",
+        "description": "Does a grabbed ball follow the finger closely and keep its speed when let go, so that throwing feels natural?"
+      },
+      {
+        "name": "Looks like an exhibit",
+        "description": "Does the page look deliberately designed for a public lobby, with the balls in their listed colors and easy to tell apart?"
+      },
+      {
+        "name": "Clear about the science",
+        "description": "Can a visitor see which world is selected and how strong its gravity is?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "A working, stable ball toy with the four approved balls, bounce worked out correctly from the latest drop tests, true gravity for Earth, Moon and Mars, balls that can be grabbed and thrown, and the untested cork ball reported rather than guessed."
+  ]
+}

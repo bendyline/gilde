@@ -1,0 +1,368 @@
+{
+  "id": "summarize-long",
+  "name": "Summarize a Long Document",
+  "description": "Distill a long document into a faithful, well-structured summary at a chosen depth: it first scopes the audience, the target length and format (TL;DR line, executive summary, or bulleted key points), and what the reader must take away, then writes the summary capturing every major point and decision in proportion, with nothing invented and nothing critical dropped. Covers summarize, TL;DR, executive summary, condense a document, key takeaways, and abstract writing. Scoping audience and depth before summarizing is the point: a small model that knows who it is for and how long it should be avoids both the bloated near-copy and the lossy summary that omits the document's actual conclusion.",
+  "entryStepId": "scope",
+  "triggers": [
+    "summarize this document",
+    "write a tldr",
+    "executive summary",
+    "condense this",
+    "key takeaways"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "A faithful, self-contained summary of the supplied document at the length and format the person asked for. It leads with the conclusion or action its reader needs, covers every major point and decision in proportion, and invents nothing.",
+    "deliverables": [
+      {
+        "id": "summary",
+        "path": "{{workPath}}/summary.md",
+        "artifact": true,
+        "kind": "markdown-notes",
+        "description": "The finished summary in the requested format (TL;DR line, executive summary, or bulleted key points; if none was named, the one that best suits the reader), saved with `write_artifact`. It holds only the summary, with no notes on how it was made"
+      }
+    ],
+    "grounding": {
+      "citationStyle": "any"
+    },
+    "criteria": [
+      {
+        "id": "summary-saved",
+        "kind": "acceptance",
+        "text": "The summary is saved and is not empty",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/summary.md",
+            "bytes": 1,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/summary.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "length-and-format",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "It uses the requested format, and the whole saved text, headings and source references included, stays within the maximum length requested. For a range, the upper end is the maximum.",
+        "judge": {
+          "rubric": "Is the summary in the requested format, with its entire text, including headings and source references, within any maximum length the person gave?"
+        }
+      },
+      {
+        "id": "source-untouched",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "The source document and the project's workspace files are left unchanged",
+        "judge": {
+          "rubric": "Were the source document and all other workspace files left unchanged?"
+        }
+      },
+      {
+        "id": "leads-with-conclusion",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "It opens with the document's conclusion or the action its reader must take, and that reader can act on it without opening the original",
+        "judge": {
+          "rubric": "Does the summary open with the conclusion or needed action, and could the intended reader act on it without the original document?"
+        }
+      },
+      {
+        "id": "complete",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Every major point, decision and requested action in the document appears, weighted as the document weights it, with the facts that support it",
+        "judge": {
+          "rubric": "Does the summary include every major point, decision and requested action from the document, in proportion and with the key supporting facts?"
+        }
+      },
+      {
+        "id": "grounded",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Every number, date, name and quote matches the document, and nothing is added from outside it. When the document is a file, key figures cite its path, as in (source: path).",
+        "checks": [
+          {
+            "kind": "claimsGrounded",
+            "file": "{{workPath}}/summary.md",
+            "artifact": true,
+            "maxUncited": 5
+          }
+        ],
+        "judge": {
+          "rubric": "Does every number, date, name, quote and claim in the summary match the source document, with nothing added from outside it?"
+        }
+      },
+      {
+        "id": "uncertainty-kept",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Uncertainties, conditions and open questions stay as uncertain as the document has them. Something the reader needs that the document does not state is reported as missing, not guessed.",
+        "judge": {
+          "rubric": "Does the summary keep the document's caveats, conditions and open questions, and say what is missing instead of guessing?"
+        }
+      },
+      {
+        "id": "condensed",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Each fact is given once, and background, minor detail and anything the person asked to leave out is omitted, so it does not read as a near-copy",
+        "judge": {
+          "rubric": "Is the summary free of repetition, low-priority background and topics the person asked to leave out?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Summary scope",
+      "description": "lock audience, depth, format, and required takeaways",
+      "prompt": "Read the request and document. Identify the reader, the decision or action they need, and the source facts that support it. At the top of {{workPath}}/scope.md record \"Word limit: N\" using the maximum the reader requested, or \"Word limit: none\" if no maximum was requested. Choose a useful format and record what should be left out. If the user asked for a range, use the upper end for the maximum and keep the lower end in the format notes.\n\nThe deliverable `{{workPath}}/scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "planner",
+      "advanceWhen": {
+        "file": "{{workPath}}/scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/scope.md",
+            "bytes": 20,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkScopedWordLimit",
+            "scope": "standard",
+            "inputs": {
+              "scopeFile": "{{workPath}}/scope.md"
+            }
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "summarize",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "summarize",
+      "name": "Write the summary",
+      "description": "write the faithful summary to the locked depth and format",
+      "prompt": "Read {{workPath}}/scope.md with `read_artifact`, then check the source document. Write one self-contained summary for that reader. Lead with the conclusion or action, give supporting facts once, and leave out the topics marked out of scope. Use the requested format. Keep the entire saved text, including headings and source references, within the agreed maximum. If the count is too high, remove repeated points and background. Save to {{workPath}}/summary.md.\n\nThe deliverable `{{workPath}}/summary.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "copywriter",
+      "consumes": [
+        {
+          "file": "{{workPath}}/scope.md",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/summary.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/summary.md",
+            "bytes": 1,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/summary.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkScopedWordLimit",
+            "scope": "standard",
+            "inputs": {
+              "scopeFile": "{{workPath}}/scope.md",
+              "file": "{{workPath}}/summary.md"
+            }
+          }
+        ],
+        "onReject": "summarize",
+        "maxAttempts": 4
+      },
+      "next": "evaluate",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Read {{workPath}}/scope.md, {{workPath}}/summary.md and the original source. Can the intended reader act on this summary? Check that it includes the requested actions and source facts, preserves uncertainties, and omits the lower-priority material identified in the scope. Give a specific correction for any mismatch.\n\nThe deliverable lives in the project's artifacts drawer — open `{{workPath}}/summary.md` with `read_artifact`, not `read_file`.\n\nThen write your verdict to the artifact `{{task.dir}}/verdict.md` with `write_artifact`: one line per acceptance criterion, each marked **PASS** or **FAIL**, and for every FAIL the specific gap to fix. Then call `advance_task_step({ ref, stepId: \"evaluate\" })` with no target.\n\nThe runtime routes on what you wrote: every criterion PASS → finish; any FAIL → back to `summarize`, where the builder fixes exactly the gaps you named. Mark PASS only for a criterion you actually checked. The build phase's completion gate already blocked a grossly incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "consumes": [
+        {
+          "file": "{{workPath}}/summary.md",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{task.dir}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bPASS\\b",
+            "label": "verdict lists passing criteria",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bFAIL\\b",
+            "label": "no criterion marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "summarize",
+        "maxAttempts": 3
+      },
+      "next": "finish",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "terminal": true,
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      }
+    }
+  ],
+  "version": "1.0.9",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26336"
+}

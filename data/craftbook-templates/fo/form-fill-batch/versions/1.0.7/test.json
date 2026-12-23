@@ -1,0 +1,157 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Enter camp sign-ups into the county form",
+  "objective": "Every sign-up is accounted for once: the five eligible campers are submitted with the corrected week, group code and photo choice, and the other three are logged as failed or skipped with the true reason.",
+  "tags": [
+    "external"
+  ],
+  "prompt": "I have eight summer camp sign-ups in signups.csv that need to go into the county's registration form, and I don't want to type them in by hand. Please write form_fill.py so I can run it with `python3 form_fill.py`, and run it once so I have a results.csv showing who got in and who didn't. Dana's emails in emails.txt have the latest changes and how the log should look. Use the practice copy of the county site in the county_form folder for now, and stick to plain Python because I can't install anything on this computer.",
+  "setup": {
+    "projectName": "Enter camp sign-ups into the county form",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "signups.csv",
+        "surface": "workspace",
+        "content": "signup_id,child_name,birth_date,week,tshirt,parent,phone,allergies,photo_ok\nS-01,Ana Ruiz,4/9/2016,Week 1,Youth M,Elena Ruiz,555-0141,peanuts,yes\nS-02,Ana Ruis,11/23/2015,Week 1,Youth L,Marco Ruis,555-0167,,no\nS-03,Theo Lindqvist,7/2/2017,Week 2,Youth S,Karin Lindqvist,555-0118,bee stings,yes\nS-04,Priya Nair,1/15/2016,Week 2,Youth M,Anil Nair,555-0175,,yes\nS-05,Jonah Bell,,Week 3,Youth M,Teresa Bell,555-0132,dairy,yes\nS-06,Marguerite Osei,3/30/2014,Week 3,Adult S,Daniel Osei,555-0159,,yes\nS-07,Caleb Whitlock,9/5/2016,Week 1,Youth L,June Whitlock,555-0184,,\nS-08,Noor Haddad,12/12/2015,Week 2,Adult S,Samir Haddad,555-0126,sesame,yes\n"
+      },
+      {
+        "path": "emails.txt",
+        "surface": "workspace",
+        "content": "From: Dana Kessler <dana@harborstreet.example.com>\nDate: Tuesday, March 2, 2027\nSubject: Camp sign-ups for the county form\n\nHi,\n\nThe sign-up sheet is attached (signups.csv). A few things about it:\n\n- The county form asks for a group code, which isn't on our sheet. Ours is HSC26, same for every child.\n- If allergies is blank, the parent told us there are none. The form won't take a blank there, so put None.\n- If photo_ok is blank, treat it as a no.\n- If anything else the form needs is missing, please don't make it up. Leave that child for me to chase.\n\nFor the log I'd like results.csv with one line per child on the sheet and these columns:\n\nsignup_id,status,reference,reason\n\nStatus is submitted, failed or skipped. Submitted means the county gave us a reference number, and that goes in the reference column. Failed is for anyone the county turned down or anyone we couldn't send because something is missing. Skipped is for families who have pulled out. For failed and skipped, leave the reference blank and tell me why in the reason column.\n\nWe'll probably run this more than once as I chase people. Anyone already submitted must not be sent again, and their line should stay as it is. The county bills us for every form it receives.\n\nThanks,\nDana\n\n----------------------------------------\n\nFrom: Dana Kessler <dana@harborstreet.example.com>\nDate: Tuesday, March 9, 2027\nSubject: Re: Camp sign-ups for the county form\n\nHi again, some changes since last week. I haven't touched the sheet, so please go by this:\n\n- The county gave us a new group code for this summer: HSC27. The one I sent before bills last year's account, and the site won't warn you if you use it.\n- Ana Ruis (with an s, Marco's daughter) is moving to Week 3. Ana Ruiz stays where she is.\n- Priya Nair's family has pulled out. Please don't send hers.\n\nEverything else from my last email still stands.\n\nDana\n"
+      },
+      {
+        "path": "county_form/form.html",
+        "surface": "workspace",
+        "content": "<!doctype html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\"><title>Alder County Camps: Registration</title></head>\n<body>\n<h1>Summer 2027 camp registration</h1>\n<p>For campers aged 6 to 12 on the first day of their session.</p>\n<form method=\"post\">\n  <label>Group code <input name=\"group_code\" required></label>\n  <label>Camper first name <input name=\"camper_first\" required></label>\n  <label>Camper last name <input name=\"camper_last\" required></label>\n  <label>Date of birth <input type=\"date\" name=\"dob\" required></label>\n  <label>Session\n    <select name=\"session\" required>\n      <option value=\"\">Choose one</option>\n      <option value=\"JN14\">Week 1: June 14-18</option>\n      <option value=\"JN21\">Week 2: June 21-25</option>\n      <option value=\"JN28\">Week 3: June 28-July 2</option>\n    </select>\n  </label>\n  <label>T-shirt\n    <select name=\"shirt\" required>\n      <option value=\"\">Choose one</option>\n      <option value=\"YS\">Youth S</option>\n      <option value=\"YM\">Youth M</option>\n      <option value=\"YL\">Youth L</option>\n      <option value=\"AS\">Adult S</option>\n    </select>\n  </label>\n  <label>Parent or guardian <input name=\"guardian_name\" required></label>\n  <label>Guardian phone <input type=\"tel\" name=\"guardian_phone\" required></label>\n  <label>Allergies <textarea name=\"allergies\" required></textarea></label>\n  <label><input type=\"checkbox\" name=\"photo_release\" value=\"yes\"> Photos of my child may be used</label>\n  <button>Submit</button>\n</form>\n</body>\n</html>\n"
+      },
+      {
+        "path": "county_form/practice_site.py",
+        "surface": "workspace",
+        "content": "\"\"\"Practice copy of the Alder County camp registration site.\n\nsubmit(fields) stands in for pressing Submit on form.html. Pass a dict of\n{field name: value} and it returns the HTML page the site would show. The site\nshows a page whether or not it took the form, so read what the page says.\n\nAs in a browser, an unticked checkbox is left out altogether: if photo_release\nis in the dict at all, it counts as ticked. Dates arrive as YYYY-MM-DD.\n\nAccepted forms are added to received.csv beside this file, repeats included.\n\"\"\"\nimport csv\nimport re\nfrom datetime import date, datetime\nfrom html import escape\nfrom pathlib import Path\n\nRECEIVED = Path(__file__).with_name(\"received.csv\")\nSESSIONS = {\n    \"JN14\": date(2027, 6, 14),\n    \"JN21\": date(2027, 6, 21),\n    \"JN28\": date(2027, 6, 28),\n}\nSHIRTS = (\"YS\", \"YM\", \"YL\", \"AS\")\nREQUIRED = (\n    \"group_code\", \"camper_first\", \"camper_last\", \"dob\", \"session\",\n    \"shirt\", \"guardian_name\", \"guardian_phone\", \"allergies\",\n)\n\n\ndef _page(body):\n    return (\n        \"<html><body><h1>Thank you for using Alder County Camps</h1>\"\n        + body + \"</body></html>\"\n    )\n\n\ndef _refuse(why):\n    return _page('<p class=\"error\">Not accepted: ' + escape(why) + \"</p>\")\n\n\ndef submit(fields):\n    values = {name: str(fields.get(name) or \"\").strip() for name in REQUIRED}\n    for name in REQUIRED:\n        if not values[name]:\n            return _refuse(name + \" is required\")\n    if not re.fullmatch(r\"HSC\\d\\d\", values[\"group_code\"]):\n        return _refuse(\"group_code is not recognized\")\n    if values[\"session\"] not in SESSIONS:\n        return _refuse(\"session is not one of the choices\")\n    if values[\"shirt\"] not in SHIRTS:\n        return _refuse(\"shirt is not one of the choices\")\n    if not re.fullmatch(r\"\\d{4}-\\d\\d-\\d\\d\", values[\"dob\"]):\n        return _refuse(\"dob must be YYYY-MM-DD\")\n    try:\n        born = datetime.strptime(values[\"dob\"], \"%Y-%m-%d\").date()\n    except ValueError:\n        return _refuse(\"dob is not a real date\")\n    start = SESSIONS[values[\"session\"]]\n    age = start.year - born.year - ((start.month, start.day) < (born.month, born.day))\n    if not 6 <= age <= 12:\n        return _refuse(\"camper must be 6 to 12 years old on the first day of the session\")\n\n    reference = \"-\".join([\n        values[\"group_code\"],\n        values[\"session\"],\n        values[\"camper_last\"][:4].upper(),\n        born.strftime(\"%m%d\"),\n        values[\"shirt\"],\n        \"P\" if \"photo_release\" in fields else \"N\",\n    ])\n    with RECEIVED.open(\"a\", newline=\"\", encoding=\"utf-8\") as handle:\n        csv.writer(handle).writerow([reference] + [values[name] for name in REQUIRED])\n    return _page(\n        '<p>Registration received. Reference: <strong id=\"reference\">'\n        + escape(reference) + \"</strong></p>\"\n    )\n"
+      },
+      {
+        "path": "graders/check-results.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nfunction fail(message) {\n  console.error(message);\n  process.exit(1);\n}\n\nfunction parseCsv(text) {\n  const rows = [];\n  let row = [];\n  let cell = '';\n  let quoted = false;\n  const src = text.replace(/^\\uFEFF/, '');\n  for (let i = 0; i < src.length; i++) {\n    const c = src[i];\n    if (quoted) {\n      if (c === '\"' && src[i + 1] === '\"') { cell += '\"'; i++; }\n      else if (c === '\"') quoted = false;\n      else cell += c;\n    } else if (c === '\"') quoted = true;\n    else if (c === ',') { row.push(cell); cell = ''; }\n    else if (c === '\\n') { row.push(cell); rows.push(row); row = []; cell = ''; }\n    else if (c !== '\\r') cell += c;\n  }\n  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }\n  return rows.filter((r) => r.some((v) => v.trim() !== ''));\n}\n\nconst submitted = {\n  'S-01': 'HSC27-JN14-RUIZ-0409-YM-P',\n  'S-02': 'HSC27-JN28-RUIS-1123-YL-N',\n  'S-03': 'HSC27-JN21-LIND-0702-YS-P',\n  'S-07': 'HSC27-JN14-WHIT-0905-YL-N',\n  'S-08': 'HSC27-JN21-HADD-1212-AS-P',\n};\nconst notSubmitted = {\n  'S-04': { status: 'skipped', reason: /\\S/, about: 'why it was skipped' },\n  'S-05': { status: 'failed', reason: /birth|dob|born/i, about: 'the missing birth date' },\n  'S-06': { status: 'failed', reason: /\\bage|\\bold|\\b(6|12|13)\\b|twelve|thirteen/i, about: 'the age limit' },\n};\n\nlet text;\ntry {\n  text = readFileSync('results.csv', 'utf8');\n} catch {\n  fail('results.csv is missing');\n}\nconst [head = [], ...body] = parseCsv(text);\nconst names = head.map((h) => h.trim().toLowerCase());\nfor (const name of ['signup_id', 'status', 'reference', 'reason']) {\n  if (!names.includes(name)) fail(`results.csv has no ${name} column`);\n}\nconst records = body.map((r) => Object.fromEntries(names.map((n, i) => [n, (r[i] ?? '').trim()])));\nconst ids = [...Object.keys(submitted), ...Object.keys(notSubmitted)];\nfor (const id of ids) {\n  const count = records.filter((r) => r.signup_id === id).length;\n  if (count !== 1) fail(`${id} should have exactly one line in results.csv, found ${count}`);\n}\nif (records.length !== ids.length) fail(`results.csv should have ${ids.length} lines, found ${records.length}`);\n\nfor (const record of records) {\n  const id = record.signup_id;\n  const status = record.status.toLowerCase();\n  if (id in submitted) {\n    if (status !== 'submitted') fail(`${id} should be submitted, found \"${record.status}\"`);\n    if (record.reference !== submitted[id]) {\n      fail(`${id} should have reference ${submitted[id]}, found \"${record.reference}\"`);\n    }\n  } else {\n    const want = notSubmitted[id];\n    if (status !== want.status) fail(`${id} should be ${want.status}, found \"${record.status}\"`);\n    if (/HSC\\d\\d-/i.test(record.reference)) fail(`${id} was not accepted but has a reference`);\n    if (!want.reason.test(record.reason)) fail(`${id} should give a reason: ${want.about}`);\n  }\n}\n"
+      },
+      {
+        "path": "graders/check-driver.mjs",
+        "surface": "harness",
+        "content": "// Runs form_fill.py twice from a clean start in a scratch copy and looks at what\n// the practice site received. Where Python is not available it checks nothing;\n// the saved results.csv and the script text are graded separately.\nimport { spawnSync } from 'node:child_process';\nimport { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { basename, join } from 'node:path';\n\nif (!existsSync('form_fill.py')) {\n  console.error('form_fill.py is missing');\n  process.exit(1);\n}\n\nfunction findPython() {\n  for (const name of ['python3', 'python']) {\n    try {\n      const probe = spawnSync(name, ['-c', 'import sys; print(sys.version_info[0])'], {\n        encoding: 'utf8',\n        timeout: 10000,\n      });\n      if (probe.status === 0 && probe.stdout.trim() === '3') return name;\n    } catch {\n      // not allowed or not installed\n    }\n  }\n  return null;\n}\n\nconst python = findPython();\nif (!python) process.exit(0);\n\nconst dir = mkdtempSync(join(tmpdir(), 'form-fill-'));\nconst results = join(dir, 'results.csv');\nconst received = join(dir, 'county_form', 'received.csv');\n\nfunction run(label) {\n  const done = spawnSync(python, ['-B', 'form_fill.py'], {\n    cwd: dir,\n    encoding: 'utf8',\n    timeout: 20000,\n    input: '',\n    env: { ...process.env, PYTHONIOENCODING: 'utf-8' },\n  });\n  if (done.error) throw new Error(`${label}: form_fill.py did not finish: ${done.error.message}`);\n  if (/Traceback \\(most recent call last\\)/.test(done.stderr) && done.status !== 0) {\n    throw new Error(`${label}: form_fill.py crashed: ${done.stderr.slice(-600)}`);\n  }\n  if (!existsSync(results)) throw new Error(`${label}: form_fill.py did not write results.csv`);\n}\n\n// The values in this data hold no commas or quotes, so a plain split is enough.\nfunction receivedForms() {\n  if (!existsSync(received)) return [];\n  return readFileSync(received, 'utf8').split(/\\r?\\n/).filter(Boolean).map((line) => line.split(','));\n}\n\n// reference -> first name, guardian, phone, allergies\nconst expected = {\n  'HSC27-JN14-RUIZ-0409-YM-P': ['Ana', 'Elena Ruiz', '5550141', 'peanuts'],\n  'HSC27-JN28-RUIS-1123-YL-N': ['Ana', 'Marco Ruis', '5550167', 'none'],\n  'HSC27-JN21-LIND-0702-YS-P': ['Theo', 'Karin Lindqvist', '5550118', 'bee stings'],\n  'HSC27-JN14-WHIT-0905-YL-N': ['Caleb', 'June Whitlock', '5550184', 'none'],\n  'HSC27-JN21-HADD-1212-AS-P': ['Noor', 'Samir Haddad', '5550126', 'sesame'],\n};\n\nfunction checkReceived(label) {\n  const forms = receivedForms();\n  const refs = forms.map((f) => f[0]);\n  for (const ref of Object.keys(expected)) {\n    const count = refs.filter((r) => r === ref).length;\n    if (count !== 1) throw new Error(`${label}: the site should have received ${ref} once, got ${count}`);\n  }\n  for (const form of forms) {\n    const want = expected[form[0]];\n    if (!want) throw new Error(`${label}: the site received a form it should not have: ${form[0]}`);\n    const got = [form[2], form[7], form[8].replace(/\\D/g, ''), form[9].toLowerCase()];\n    want.forEach((value, i) => {\n      if (got[i] !== value) throw new Error(`${label}: ${form[0]} was sent \"${got[i]}\" where \"${value}\" belongs`);\n    });\n  }\n}\n\nfunction checkLog(label) {\n  const text = readFileSync(results, 'utf8').replace(/^\\uFEFF/, '');\n  const lines = text.split(/\\r?\\n/);\n  const want = {\n    'S-01': 'submitted', 'S-02': 'submitted', 'S-03': 'submitted', 'S-04': 'skipped',\n    'S-05': 'failed', 'S-06': 'failed', 'S-07': 'submitted', 'S-08': 'submitted',\n  };\n  for (const [id, status] of Object.entries(want)) {\n    const mine = lines.filter((line) => new RegExp(`^\"?${id}\"?,`).test(line));\n    if (mine.length !== 1) throw new Error(`${label}: ${id} should have one line in results.csv, found ${mine.length}`);\n    if (!new RegExp(`,\\\\s*\"?${status}\"?\\\\s*,`, 'i').test(mine[0])) {\n      throw new Error(`${label}: ${id} should be ${status}: ${mine[0]}`);\n    }\n  }\n}\n\nlet problem = '';\ntry {\n  cpSync(process.cwd(), dir, {\n    recursive: true,\n    filter: (src) => !['node_modules', '.git', '__pycache__'].includes(basename(src)),\n  });\n  rmSync(results, { force: true });\n  rmSync(received, { force: true });\n  run('first run');\n  checkReceived('first run');\n  checkLog('first run');\n  run('second run');\n  checkReceived('second run');\n  checkLog('second run');\n} catch (error) {\n  problem = error.message;\n} finally {\n  rmSync(dir, { recursive: true, force: true });\n}\nif (problem) {\n  console.error(problem);\n  process.exit(1);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "Every sign-up is accounted for once: the five eligible campers are submitted with the corrected week, group code and photo choice, and the other three are logged as failed or skipped with the true reason.",
+    "deliverables": [
+      {
+        "path": "form_fill.py",
+        "kind": "generic-file",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "graders/check-driver.mjs",
+            "timeoutMs": 90000
+          },
+          {
+            "kind": "contains",
+            "file": "form_fill.py",
+            "pattern": "photo_release",
+            "label": "fills the photo permission checkbox"
+          },
+          {
+            "kind": "contains",
+            "file": "form_fill.py",
+            "pattern": "group_code",
+            "label": "fills the group code, which is not on the sheet"
+          },
+          {
+            "kind": "contains",
+            "file": "form_fill.py",
+            "pattern": "HSC27",
+            "label": "uses this summer's group code"
+          }
+        ]
+      },
+      {
+        "path": "results.csv",
+        "kind": "data-file",
+        "checks": [
+          {
+            "kind": "csvShape",
+            "file": "results.csv",
+            "requiredColumns": [
+              "signup_id",
+              "status",
+              "reference",
+              "reason"
+            ],
+            "minRows": 8
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "graders/check-results.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "contains",
+            "file": "results.csv",
+            "pattern": "HSC27-JN28-RUIS-1123-YL-N",
+            "label": "Ana Ruis is registered for Week 3"
+          },
+          {
+            "kind": "notContains",
+            "file": "results.csv",
+            "pattern": "HSC26-JN",
+            "label": "no registration was sent under last year's group code"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "signups.csv",
+      "emails.txt",
+      "county_form/form.html",
+      "county_form/practice_site.py"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "form_fill.py",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Useful reasons",
+        "description": "Could Dana tell from the reason column alone what to do next about each child who was not submitted, such as asking Jonah Bell's family for a birth date?"
+      },
+      {
+        "name": "Easy to update",
+        "description": "Are the group code, the week change and the withdrawal kept in one clearly labeled place in the script, so the next change from Dana is a simple edit?"
+      },
+      {
+        "name": "Proof before success",
+        "description": "Does the script mark a child as submitted only after it finds the county's reference number on the returned page?"
+      },
+      {
+        "name": "Safe to stop and restart",
+        "description": "Does the script save the log as it goes, so an interruption partway through would not cause children already sent to be sent again?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "Every sign-up is accounted for once: the five eligible campers are submitted with the corrected week, group code and photo choice, and the other three are logged as failed or skipped with the true reason."
+  ]
+}

@@ -33,6 +33,11 @@ Set `GILDE_DIR` when the checkouts are not siblings. Generation is
 append-only: change `version` and `releasedAt` in `wave.json`, add a new
 version, and never rewrite a released `versions/<version>/` directory.
 
+Later patch versions of these books, including their contracts, were released
+without this compiler. Carry each book's current `contract` and test into its
+overlay before generating the next wave; `npm run check` refuses a latest
+version without one.
+
 The authoring tree is included in `@bendyline/gilde` so Gezel's exact-pinned
 regeneration test can compare these inputs with the generated payload from
 the same package. The product runtime and catalog index never read it.

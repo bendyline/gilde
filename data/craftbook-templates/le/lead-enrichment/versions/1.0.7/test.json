@@ -1,0 +1,247 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Enrich the expo leads for the CRM",
+  "objective": "Ten unique leads with every enriched value traced to the scan list, the directory or Renata's corrections, scores that add up, and unsourced fields left blank and listed.",
+  "tags": [
+    "data"
+  ],
+  "prompt": "Can you clean up and enrich the leads we scanned at the Harbor Pack Expo? The scan list is leads/expo_leads.csv, and the company directory export, our CRM import rules and a note from Renata are in the same folder. I need a single leads_enriched.json I can load into the CRM on Monday before the reps start calling. Please work only from what's in that folder, no looking companies up online.",
+  "setup": {
+    "projectName": "Enrich the expo leads for the CRM",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "leads/expo_leads.csv",
+        "surface": "workspace",
+        "content": "lead_id,name,email,phone,company,title,location,scanned_on,wants_demo\nL-101,Dana Whitlock,dana.whitlock@northgatefoods.example.com,,Northgate Foods,VP Operations,\"Columbus, OH\",2026-12-08,no\nL-102,Marcus Ilves,m.ilves@northgatefreight.example.com,419-555-0118,Northgate Freight,Warehouse Supervisor,\"Toledo, Ohio\",2026-12-08,no\nL-103,Priya Raman,priya.raman@belcourt.example.com,514-555-0163,Belcourt Cosmetics,Director of Packaging,\"Montreal, QC\",2026-12-08,yes\nL-104,Tunde Okafor,tunde.okafor@mailhaven.example.com,,Quillfeather Paper,Owner,\"Leeds, UK\",2026-12-08,yes\nL-105,Dana Whitlock,Dana.Whitlock@NorthgateFoods.example.com,614-555-0142,Northgate Foods Inc.,VP Ops,,2026-12-09,yes\nL-106,Sofia Brandt,sofia.brandt@lindenhofpharma.example.com,,Lindenhof Pharma,Head of Procurement,\"Basel, Switzerland\",2026-12-08,no\nL-107,Greg Palmer,greg.palmer@tallowandpine.example.com,828-555-0109,Tallow & Pine Candles,Founder,\"Asheville, NC\",2026-12-08,yes\nL-108,Hana Kim,hana.kim@orbisbev.example.com,,Orbis Beverages,Packaging Engineer,Georgetown,2026-12-09,yes\nL-109,Luis Ferrer,luis.ferrer@solanafresh.example.com,,Solana Fresh Produce,Purchasing Manager,\"Monterrey, Mexico\",2026-12-08,yes\nL-110,Priya Ramanathan,priya.ramanathan@belcourt.example.com,,Belcourt Cosmetics,Packaging Buyer,\"Laval, Quebec\",2026-12-09,no\nL-111,Owen Castellano,owen.castellano@ferncliffhome.example.com,416-555-0131,Ferncliff Home,Chief Supply Chain Officer,\"Toronto, ON\",2026-12-09,yes\nL-112,Luis Ferrer,LUIS.FERRER@solanafresh.example.com,+52 81 5555 0177,Solana Fresh,Purchasing Manager,\"Monterrey, Mexico\",2026-12-09,no\n"
+      },
+      {
+        "path": "leads/company_directory.csv",
+        "surface": "workspace",
+        "content": "domain,company,industry,employees,hq_country,updated\nbelcourt.example.com,Belcourt Cosmetics,Personal Care,410,Canada,2026-06-14\nferncliffhome.example.com,Ferncliff Home,Home Goods,,Canada,2026-02-03\nlindenhofpharma.example.com,Lindenhof Pharma,Pharmaceuticals,2300,Switzerland,2026-08-21\nnorthgatefoods.example.com,Northgate Foods,Food & Beverage,1240,United States,2026-07-30\nnorthgatefreight.example.com,Northgate Freight,Logistics,85,United States,2026-05-11\norbisbev.example.com,Orbis Beverages,Food & Beverage,320,United States,2026-03-19\nquillfeather.example.com,Quillfeather Paper,Paper & Print,60,United Kingdom,2026-04-02\nsolanafresh.example.com,Solana Fresh Produce,Food & Beverage,250,Mexico,2026-09-08\ntallowpine.example.com,Tallow Pine Furniture,Home Goods,130,United States,2026-01-27\n"
+      },
+      {
+        "path": "leads/crm_import_rules.md",
+        "surface": "workspace",
+        "content": "# CRM import rules for lead lists\n\nThe importer takes a JSON array with one object per person. Keep the scan list's columns under their own names, then add the fields below. Every record needs every field, even when it is blank.\n\n## Duplicates\n\nTwo rows are the same person when the email matches, ignoring capitals. Keep the lower lead_id. Where both rows have a value, keep the earlier scan's; fill its blanks from the later one. If either row says yes to a demo, wants_demo is yes.\n\n- `merged_from`: list of the lead_ids folded into this record, `[]` if none\n\n## Added fields\n\n- `company_domain`: everything after the @ in a work email, in lower case. Personal mailboxes (Gmail, Outlook, mailhaven.example.com) are not work email, so leave it blank for those.\n- `industry`: copied from the company directory. Match on company_domain only, never on company name. We have been burned by lookalikes.\n- `employee_band`: from the directory's employee count: `1-49`, `50-249`, `250-999` or `1000+`\n- `seniority`: from the job title\n  - `Executive`: owner, founder, president, any chief officer\n  - `Director`: VP, director, head of\n  - `Manager`: manager, supervisor\n  - `Staff`: everyone else\n- `normalized_country`: two-letter ISO code, from the lead's own location. A state or province is enough to go on. If the location is only a town, leave it blank; the company's head office doesn't tell us where the person sits.\n- `lead_score`: a whole number, not in quotes. Add up the points:\n\n| Signal | Points |\n|---|---|\n| Executive / Director / Manager / Staff | 40 / 30 / 15 / 5 |\n| 1000+ / 250-999 / 50-249 / 1-49 | 30 / 20 / 10 / 5 |\n| Employee band blank | 0 |\n| Wants a demo | 30 |\n\n- `missing_fields`: list of which of company_domain, industry, employee_band and normalized_country are blank on this record, `[]` if none\n\nBlank means an empty string or null. The importer takes either. Don't fill a gap with a guess.\n"
+      },
+      {
+        "path": "leads/note_from_renata.txt",
+        "surface": "workspace",
+        "content": "From: Renata Solis <renata@tidewaterlabel.example.com>\nTo: Sales ops\nDate: Fri, 18 Dec 2026 16:12\nSubject: expo leads, two fixes before you import\n\nHi,\n\nTwo things I picked up at the booth that the files don't show:\n\n1. Marcus Ilves at Northgate Freight has moved up. The badge still had the old job. The title is Director of Logistics as of November, so please go by that.\n\n2. The directory is out of date on Orbis Beverages. They sold the Dayton plant in September and Hana told me they are down to 180 people. Use 180.\n\nEverything else in the directory looked fine to me.\n\nThanks,\nRenata\n"
+      },
+      {
+        "path": "grade-sourced-fields.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nconst data = JSON.parse(readFileSync('leads_enriched.json', 'utf8'));\nconst rows = Array.isArray(data) ? data : [];\nconst fields = ['company_domain', 'industry', 'employee_band', 'normalized_country'];\nconst want = {\n  'L-101': ['northgatefoods.example.com', 'Food & Beverage', '1000+', 'US'],\n  'L-102': ['northgatefreight.example.com', 'Logistics', '50-249', 'US'],\n  'L-103': ['belcourt.example.com', 'Personal Care', '250-999', 'CA'],\n  'L-104': ['', '', '', 'GB'],\n  'L-106': ['lindenhofpharma.example.com', 'Pharmaceuticals', '1000+', 'CH'],\n  'L-107': ['tallowandpine.example.com', '', '', 'US'],\n  'L-108': ['orbisbev.example.com', 'Food & Beverage', '50-249', ''],\n  'L-109': ['solanafresh.example.com', 'Food & Beverage', '250-999', 'MX'],\n  'L-110': ['belcourt.example.com', 'Personal Care', '250-999', 'CA'],\n  'L-111': ['ferncliffhome.example.com', 'Home Goods', '', 'CA'],\n};\nconst norm = (v) => String(v ?? '').trim().replace(/[\\u2010-\\u2015]/g, '-');\nconst problems = [];\nfor (const [id, values] of Object.entries(want)) {\n  const row = rows.find((r) => r && r.lead_id === id);\n  if (!row) { problems.push(id + ' is missing'); continue; }\n  fields.forEach((field, i) => {\n    if (row[field] === undefined) problems.push(id + ' has no ' + field + ' field');\n    else if (norm(row[field]) !== values[i]) {\n      problems.push(id + ' ' + field + ' should be ' + (values[i] || 'blank') + ', got ' + JSON.stringify(row[field]));\n    }\n  });\n}\nif (problems.length) {\n  console.error(problems.join('\\n'));\n  process.exit(1);\n}\n"
+      },
+      {
+        "path": "grade-merges-and-gaps.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nconst data = JSON.parse(readFileSync('leads_enriched.json', 'utf8'));\nconst rows = Array.isArray(data) ? data : [];\nconst looked = ['company_domain', 'industry', 'employee_band', 'normalized_country'];\nconst gaps = {\n  'L-104': ['company_domain', 'employee_band', 'industry'],\n  'L-107': ['employee_band', 'industry'],\n  'L-108': ['normalized_country'],\n  'L-111': ['employee_band'],\n};\nconst merged = { 'L-101': ['L-105'], 'L-109': ['L-112'] };\nconst phones = { 'L-101': '5550142', 'L-109': '5550177' };\nconst ids = ['L-101', 'L-102', 'L-103', 'L-104', 'L-106', 'L-107', 'L-108', 'L-109', 'L-110', 'L-111'];\nconst problems = [];\nfor (const id of ids) {\n  const row = rows.find((r) => r && r.lead_id === id);\n  if (!row) { problems.push(id + ' is missing'); continue; }\n  if (!Array.isArray(row.missing_fields)) problems.push(id + ' missing_fields is not a list');\n  else {\n    const got = row.missing_fields.filter((f) => looked.includes(f)).sort().join(', ');\n    const need = (gaps[id] || []).join(', ');\n    if (got !== need) problems.push(id + ' missing_fields should list [' + need + '], got [' + got + ']');\n  }\n  if (!Array.isArray(row.merged_from)) problems.push(id + ' merged_from is not a list');\n  else {\n    const got = row.merged_from.filter((x) => x !== id).join(', ');\n    const need = (merged[id] || []).join(', ');\n    if (got !== need) problems.push(id + ' merged_from should be [' + need + '], got [' + got + ']');\n  }\n  if (phones[id]) {\n    if (!String(row.phone ?? '').replace(/\\D/g, '').endsWith(phones[id])) problems.push(id + ' lost the phone number from its duplicate');\n    if (!/^(yes|true)$/i.test(String(row.wants_demo))) problems.push(id + ' lost the demo request when merged');\n  }\n}\nif (problems.length) {\n  console.error(problems.join('\\n'));\n  process.exit(1);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "Ten unique leads with every enriched value traced to the scan list, the directory or Renata's corrections, scores that add up, and unsourced fields left blank and listed.",
+    "deliverables": [
+      {
+        "path": "leads_enriched.json",
+        "kind": "json",
+        "checks": [
+          {
+            "kind": "jsonRowsMatch",
+            "file": "leads_enriched.json",
+            "key": "lead_id",
+            "rows": [
+              {
+                "lead_id": "L-101",
+                "name": "Dana Whitlock"
+              },
+              {
+                "lead_id": "L-102",
+                "name": "Marcus Ilves"
+              },
+              {
+                "lead_id": "L-103",
+                "name": "Priya Raman"
+              },
+              {
+                "lead_id": "L-104",
+                "name": "Tunde Okafor"
+              },
+              {
+                "lead_id": "L-106",
+                "name": "Sofia Brandt"
+              },
+              {
+                "lead_id": "L-107",
+                "name": "Greg Palmer"
+              },
+              {
+                "lead_id": "L-108",
+                "name": "Hana Kim"
+              },
+              {
+                "lead_id": "L-109",
+                "name": "Luis Ferrer"
+              },
+              {
+                "lead_id": "L-110",
+                "name": "Priya Ramanathan"
+              },
+              {
+                "lead_id": "L-111",
+                "name": "Owen Castellano"
+              }
+            ]
+          },
+          {
+            "kind": "jsonRowsMatch",
+            "file": "leads_enriched.json",
+            "key": "lead_id",
+            "rows": [
+              {
+                "lead_id": "L-101",
+                "seniority": "Director"
+              },
+              {
+                "lead_id": "L-102",
+                "seniority": "Director"
+              },
+              {
+                "lead_id": "L-103",
+                "seniority": "Director"
+              },
+              {
+                "lead_id": "L-104",
+                "seniority": "Executive"
+              },
+              {
+                "lead_id": "L-106",
+                "seniority": "Director"
+              },
+              {
+                "lead_id": "L-107",
+                "seniority": "Executive"
+              },
+              {
+                "lead_id": "L-108",
+                "seniority": "Staff"
+              },
+              {
+                "lead_id": "L-109",
+                "seniority": "Manager"
+              },
+              {
+                "lead_id": "L-110",
+                "seniority": "Staff"
+              },
+              {
+                "lead_id": "L-111",
+                "seniority": "Executive"
+              }
+            ]
+          },
+          {
+            "kind": "jsonRowsMatch",
+            "file": "leads_enriched.json",
+            "key": "lead_id",
+            "rows": [
+              {
+                "lead_id": "L-101",
+                "lead_score": 90
+              },
+              {
+                "lead_id": "L-102",
+                "lead_score": 40
+              },
+              {
+                "lead_id": "L-103",
+                "lead_score": 80
+              },
+              {
+                "lead_id": "L-104",
+                "lead_score": 70
+              },
+              {
+                "lead_id": "L-106",
+                "lead_score": 60
+              },
+              {
+                "lead_id": "L-107",
+                "lead_score": 70
+              },
+              {
+                "lead_id": "L-108",
+                "lead_score": 45
+              },
+              {
+                "lead_id": "L-109",
+                "lead_score": 65
+              },
+              {
+                "lead_id": "L-110",
+                "lead_score": 25
+              },
+              {
+                "lead_id": "L-111",
+                "lead_score": 70
+              }
+            ]
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grade-sourced-fields.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grade-merges-and-gaps.mjs",
+            "timeoutMs": 30000
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "leads/expo_leads.csv",
+      "leads/company_directory.csv",
+      "leads/crm_import_rules.md",
+      "leads/note_from_renata.txt"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "leads_enriched.json",
+      "kind": "json"
+    },
+    "axes": [
+      {
+        "name": "Original details kept",
+        "description": "Does every record still carry the lead's own name, email, phone, company, title, location, scan date and demo answer from the scan list?"
+      },
+      {
+        "name": "Corrected title shown",
+        "description": "Does Marcus Ilves's record show the title Director of Logistics, so that a rep calling would use the current job?"
+      },
+      {
+        "name": "Consistent records",
+        "description": "Does every record have the same fields, with one spelling for each industry, band, seniority and country value?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "Ten unique leads with every enriched value traced to the scan list, the directory or Renata's corrections, scores that add up, and unsourced fields left blank and listed."
+  ]
+}

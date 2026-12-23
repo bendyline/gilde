@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Tool library front-desk API",
+  "objective": "A right answer is a dependency-free Node API that follows the notes as amended by the board email, leaves out retired tools, and comes with passing tests that really catch wrong status codes.",
+  "tags": [
+    "code"
+  ],
+  "prompt": "I need the small API that will sit behind the front-desk tablet at our tool library. My notes are in docs/api-notes.md, the board changed a few things afterward in docs/board-email.md, and the starting inventory is data/tools.json. Please write it in src/server.js using nothing but Node, with tests in src/server.test.js that I can run before we put it on the tablet.",
+  "setup": {
+    "projectName": "Tool library front-desk API",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "package.json",
+        "surface": "workspace",
+        "content": "{\n  \"name\": \"fernhill-tool-desk\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"start\": \"node src/server.js\",\n    \"test\": \"node src/server.test.js\"\n  }\n}\n"
+      },
+      {
+        "path": "docs/api-notes.md",
+        "surface": "workspace",
+        "content": "# Tool desk API notes\n\nMarcus, March 2\n\nThe tablet at the desk needs to list tools, add and remove them, lend them out and take them back. Plain Node 24, no packages. Keep the data in memory; a restart resets it, and that is fine for the pilot. No login, it only runs on our own network.\n\n## How it plugs in\n\n- `src/server.js` exports `createApp()`. It returns a Node `http.Server` that is not listening yet. Each call starts over from the inventory in `data/tools.json`.\n- `node src/server.js` listens on the `PORT` environment variable, or 3000. Importing the file must not start anything.\n- `node src/server.test.js` runs the tests.\n\n## What goes back and forth\n\nTool: `{ id, name, category, status }`. Status is `available` or `on_loan`. Everything in the inventory starts out available.\n\nLoan: `{ id, toolId, memberId, borrowedOn, dueOn, returnedOn }`. Dates are `YYYY-MM-DD`. `returnedOn` is null until the tool is back.\n\n| Call | Body | Success |\n|---|---|---|\n| GET /tools?limit=&offset=&category= | | 200 `{ items, pagination: { limit, offset, total } }` |\n| GET /tools/{id} | | 200 tool |\n| POST /tools | name, category | 201 tool |\n| DELETE /tools/{id} | | 204, empty |\n| POST /loans | toolId, memberId, borrowedOn | 201 loan |\n| GET /loans/{id} | | 200 loan |\n| POST /loans/{id}/return | returnedOn | 200 loan |\n\nThe server makes up ids for new tools and loans. Tools are listed in inventory order, new ones last. `total` counts everything that matches the category filter, not just the page.\n\n## Rules\n\n- 20 tools to a page unless the tablet asks for a different limit, 100 at most. Limit is a whole number from 1 up, offset a whole number from 0 up.\n- Categories are power, hand, garden and ladder. Nothing else can be added.\n- Every body field is required text. Blank counts as missing. Dates have to be real ones: 2026-02-30 is an error.\n- A loan runs 7 days from the day it was borrowed.\n- A member can have 3 tools out at once.\n- A tool that is out can't be lent again or deleted. A loan can't be returned twice. Those are conflicts.\n- A return date before the borrowed date is bad input.\n\n## Errors\n\nAlways JSON, always `{ error: { code, message } }`:\n\n- 400 `VALIDATION_ERROR` for bad input, including JSON that doesn't parse\n- 404 `NOT_FOUND` for a tool, loan or address we don't have, including lending a tool we don't have\n- 409 `CONFLICT`\n"
+      },
+      {
+        "path": "docs/board-email.md",
+        "surface": "workspace",
+        "content": "From: Priya Raman <priya@fernhilltools.example.com>\nTo: Marcus Oyelaran <marcus@fernhilltools.example.com>\nDate: Mon, March 9, 2026\nSubject: Re: Tool desk API notes\n\nHi Marcus,\n\nThe board went through your notes last night. All good, with these changes:\n\n1. Loans are two weeks now. Something borrowed March 1 is due March 15.\n2. With the longer loans we want fewer tools per person, so two out at once. A third is refused as a conflict until one comes back.\n3. The tablet screen is small. Make it 10 tools to a page by default and 50 at most. If something asks for more than 50, send back an error. Please don't quietly trim it.\n4. The inventory export still has the tools we marked retired. Those were scrapped in January, so they shouldn't turn up anywhere, not in the list and not by id. Careful with the two circular saws: only the old one is gone.\n5. The card scanner reads a member as m-7 and the keypad types M-7. That is one person. Save it with the capital letter.\n\nEverything else stays as you wrote it.\n\nPriya\n"
+      },
+      {
+        "path": "data/tools.json",
+        "surface": "workspace",
+        "content": "[\n  { \"id\": \"T-101\", \"name\": \"Cordless drill\", \"category\": \"power\", \"condition\": \"good\" },\n  { \"id\": \"T-102\", \"name\": \"Claw hammer\", \"category\": \"hand\", \"condition\": \"good\" },\n  { \"id\": \"T-103\", \"name\": \"Hedge trimmer\", \"category\": \"garden\", \"condition\": \"fair\" },\n  { \"id\": \"T-104\", \"name\": \"Circular saw\", \"category\": \"power\", \"condition\": \"retired\" },\n  { \"id\": \"T-105\", \"name\": \"Step ladder, 6 ft\", \"category\": \"ladder\", \"condition\": \"good\" },\n  { \"id\": \"T-106\", \"name\": \"Circular saw\", \"category\": \"power\", \"condition\": \"good\" },\n  { \"id\": \"T-107\", \"name\": \"Socket set\", \"category\": \"hand\", \"condition\": \"fair\" },\n  { \"id\": \"T-108\", \"name\": \"Garden spade\", \"category\": \"garden\", \"condition\": \"good\" },\n  { \"id\": \"T-109\", \"name\": \"Leaf blower\", \"category\": \"garden\", \"condition\": \"retired\" },\n  { \"id\": \"T-110\", \"name\": \"Orbital sander\", \"category\": \"power\", \"condition\": \"good\" },\n  { \"id\": \"T-111\", \"name\": \"Extension ladder, 24 ft\", \"category\": \"ladder\", \"condition\": \"good\" },\n  { \"id\": \"T-112\", \"name\": \"Pipe wrench\", \"category\": \"hand\", \"condition\": \"good\" },\n  { \"id\": \"T-113\", \"name\": \"Wheelbarrow\", \"category\": \"garden\", \"condition\": \"fair\" },\n  { \"id\": \"T-114\", \"name\": \"Hand saw\", \"category\": \"hand\", \"condition\": \"good\" }\n]\n"
+      },
+      {
+        "path": "harness/tools.mjs",
+        "surface": "harness",
+        "content": "import { pathToFileURL } from 'node:url';\nimport { resolve } from 'node:path';\n\nconst want = (ok, message) => {\n  if (ok) return;\n  console.error(message);\n  process.exit(1);\n};\nconst { createApp } = await import(pathToFileURL(resolve('src/server.js')).href);\nwant(typeof createApp === 'function', 'src/server.js must export createApp()');\nconst open = async () => {\n  const server = createApp();\n  await new Promise((done) => server.listen(0, '127.0.0.1', done));\n  const base = `http://127.0.0.1:${server.address().port}`;\n  return async (method, path, body) => {\n    const init = { method, signal: AbortSignal.timeout(5000) };\n    if (body !== undefined) {\n      init.headers = { 'content-type': 'application/json' };\n      init.body = JSON.stringify(body);\n    }\n    const res = await fetch(base + path, init);\n    const text = await res.text();\n    let json = null;\n    try { json = JSON.parse(text); } catch {}\n    return { status: res.status, json };\n  };\n};\nconst ids = (r) => (r.json?.items ?? []).map((t) => t.id).join(' ');\nconst active = 'T-101 T-102 T-103 T-105 T-106 T-107 T-108 T-110 T-111 T-112 T-113 T-114';\n\nconst call = await open();\nlet r = await call('GET', '/tools');\nwant(r.status === 200, `GET /tools gave ${r.status}`);\nwant(r.json?.items?.length === 10, `default page should hold 10 tools, got ${r.json?.items?.length}`);\nconst p = r.json.pagination;\nwant(p?.limit === 10 && p.offset === 0 && p.total === 12, `wrong default pagination: ${JSON.stringify(p)}`);\nwant(r.json.items.every((t) => t.status === 'available'), 'inventory tools should start out available');\nr = await call('GET', '/tools?limit=50');\nwant(r.status === 200 && ids(r) === active, `limit=50 should list the 12 tools in service in order, got ${r.status}: ${ids(r)}`);\nr = await call('GET', '/tools?limit=5&offset=10');\nwant(ids(r) === 'T-113 T-114', `limit=5&offset=10 gave: ${ids(r)}`);\nr = await call('GET', '/tools?category=garden&limit=2');\nwant(ids(r) === 'T-103 T-108' && r.json.pagination?.total === 3, 'garden filter should page 2 of 3 tools in service');\nfor (const id of ['T-104', 'T-109']) {\n  r = await call('GET', `/tools/${id}`);\n  want(r.status === 404, `retired ${id} should be 404, got ${r.status}`);\n}\nr = await call('GET', '/tools/T-106');\nwant(r.status === 200 && r.json?.name === 'Circular saw' && r.json.category === 'power', 'T-106 should still be there');\n\nr = await call('POST', '/tools', { name: 'Post hole digger', category: 'garden' });\nconst made = r.json;\nwant(r.status === 201 && made?.id, `POST /tools should give 201 and an id, got ${r.status}`);\nwant(made.name === 'Post hole digger' && made.category === 'garden' && made.status === 'available', 'created tool has wrong fields');\nwant(!`${active} T-104 T-109`.split(' ').includes(made.id), `new tool reused id ${made.id}`);\nr = await call('GET', `/tools/${encodeURIComponent(made.id)}`);\nwant(r.status === 200 && r.json?.name === 'Post hole digger', 'created tool cannot be read back');\nr = await call('GET', '/tools?limit=50');\nwant(r.json?.pagination?.total === 13 && r.json.items.at(-1).id === made.id, 'created tool should be listed last');\nr = await call('DELETE', '/tools/T-102');\nwant(r.status === 204, `DELETE should give 204, got ${r.status}`);\nr = await call('GET', '/tools/T-102');\nwant(r.status === 404, 'deleted tool can still be read');\n\nconst fresh = await open();\nr = await fresh('GET', '/tools?limit=50');\nwant(ids(r) === active, 'a second createApp() should start over from the inventory');\nprocess.exit(0);\n"
+      },
+      {
+        "path": "harness/loans.mjs",
+        "surface": "harness",
+        "content": "import { pathToFileURL } from 'node:url';\nimport { resolve } from 'node:path';\n\nconst want = (ok, message) => {\n  if (ok) return;\n  console.error(message);\n  process.exit(1);\n};\nconst { createApp } = await import(pathToFileURL(resolve('src/server.js')).href);\nwant(typeof createApp === 'function', 'src/server.js must export createApp()');\nconst server = createApp();\nawait new Promise((done) => server.listen(0, '127.0.0.1', done));\nconst base = `http://127.0.0.1:${server.address().port}`;\nconst call = async (method, path, body) => {\n  const init = { method, signal: AbortSignal.timeout(5000) };\n  if (body !== undefined) {\n    init.headers = { 'content-type': 'application/json' };\n    init.body = JSON.stringify(body);\n  }\n  const res = await fetch(base + path, init);\n  const text = await res.text();\n  let json = null;\n  try { json = JSON.parse(text); } catch {}\n  return { status: res.status, json };\n};\nconst lend = (toolId, memberId, borrowedOn) => call('POST', '/loans', { toolId, memberId, borrowedOn });\nconst expect = (r, status, what) => want(r.status === status, `${what}: expected ${status}, got ${r.status}`);\n\nlet r = await lend('T-101', 'm-7', '2026-02-20');\nexpect(r, 201, 'first loan');\nconst first = r.json;\nwant(first?.id !== undefined && first.id !== null, 'loan has no id');\nwant(first.toolId === 'T-101' && first.borrowedOn === '2026-02-20', 'loan does not echo the tool and borrowed date');\nwant(first.dueOn === '2026-03-06', `borrowed 2026-02-20 should be due 2026-03-06, got ${first.dueOn}`);\nwant(first.memberId === 'M-7', `member m-7 should be saved as M-7, got ${first.memberId}`);\nwant(first.returnedOn === null, 'returnedOn should be null on a new loan');\nconst path = `/loans/${encodeURIComponent(first.id)}`;\nr = await call('GET', path);\nwant(r.status === 200 && r.json?.dueOn === '2026-03-06', 'loan cannot be read back');\nr = await call('GET', '/tools/T-101');\nwant(r.json?.status === 'on_loan', 'a lent tool should be on_loan');\nexpect(await lend('T-101', 'M-9', '2026-02-21'), 409, 'lending a tool that is out');\nexpect(await call('DELETE', '/tools/T-101'), 409, 'deleting a tool that is out');\n\nr = await lend('T-102', 'M-7', '2026-10-25');\nexpect(r, 201, 'second loan for the member');\nwant(r.json?.dueOn === '2026-11-08', `borrowed 2026-10-25 should be due 2026-11-08, got ${r.json?.dueOn}`);\nexpect(await lend('T-103', 'm-7', '2026-02-22'), 409, 'third tool for one member');\nr = await call('GET', '/tools/T-103');\nwant(r.json?.status === 'available', 'a refused loan must leave the tool available');\n\nexpect(await call('POST', `${path}/return`, { returnedOn: '2026-02-19' }), 400, 'return before the borrowed date');\nr = await call('POST', `${path}/return`, { returnedOn: '2026-02-25' });\nexpect(r, 200, 'return');\nwant(r.json?.returnedOn === '2026-02-25', 'returned loan should carry returnedOn');\nr = await call('GET', '/tools/T-101');\nwant(r.json?.status === 'available', 'a returned tool should be available');\nexpect(await call('POST', `${path}/return`, { returnedOn: '2026-02-26' }), 409, 'returning twice');\nexpect(await lend('T-103', 'M-7', '2026-02-26'), 201, 'loan after one came back');\nexpect(await lend('T-104', 'M-9', '2026-02-26'), 404, 'lending a retired tool');\nprocess.exit(0);\n"
+      },
+      {
+        "path": "harness/errors.mjs",
+        "surface": "harness",
+        "content": "import { pathToFileURL } from 'node:url';\nimport { resolve } from 'node:path';\n\nconst want = (ok, message) => {\n  if (ok) return;\n  console.error(message);\n  process.exit(1);\n};\nconst { createApp } = await import(pathToFileURL(resolve('src/server.js')).href);\nwant(typeof createApp === 'function', 'src/server.js must export createApp()');\nconst server = createApp();\nawait new Promise((done) => server.listen(0, '127.0.0.1', done));\nconst base = `http://127.0.0.1:${server.address().port}`;\nconst send = (method, path, body) => fetch(base + path, {\n  method,\n  signal: AbortSignal.timeout(5000),\n  ...(body === undefined ? {} : {\n    headers: { 'content-type': 'application/json' },\n    body: typeof body === 'string' ? body : JSON.stringify(body),\n  }),\n});\nconst made = await send('POST', '/loans', { toolId: 'T-101', memberId: 'M-1', borrowedOn: '2026-04-01' });\nwant(made.status === 201, `a valid loan gave ${made.status}`);\nconst giveBack = `/loans/${encodeURIComponent((await made.json()).id)}/return`;\nconst loan = { toolId: 'T-102', memberId: 'M-2', borrowedOn: '2026-04-01' };\n\nconst codes = { 400: 'VALIDATION_ERROR', 404: 'NOT_FOUND', 409: 'CONFLICT' };\nconst cases = [\n  [400, 'GET', '/tools?limit=51'],\n  [400, 'GET', '/tools?limit=0'],\n  [400, 'GET', '/tools?limit=ten'],\n  [400, 'GET', '/tools?limit=2.5'],\n  [400, 'GET', '/tools?offset=-1'],\n  [400, 'POST', '/tools', '{\"name\": '],\n  [400, 'POST', '/tools', '[]'],\n  [400, 'POST', '/tools', 'null'],\n  [400, 'POST', '/tools', { category: 'hand' }],\n  [400, 'POST', '/tools', { name: '   ', category: 'hand' }],\n  [400, 'POST', '/tools', { name: 42, category: 'hand' }],\n  [400, 'POST', '/tools', { name: 'Toaster', category: 'kitchen' }],\n  [400, 'POST', '/loans', '{oops'],\n  [400, 'POST', '/loans', { ...loan, toolId: undefined }],\n  [400, 'POST', '/loans', { ...loan, memberId: undefined }],\n  [400, 'POST', '/loans', { ...loan, memberId: ' ' }],\n  [400, 'POST', '/loans', { ...loan, memberId: 7 }],\n  [400, 'POST', '/loans', { ...loan, borrowedOn: undefined }],\n  [400, 'POST', '/loans', { ...loan, borrowedOn: '2026-02-30' }],\n  [400, 'POST', '/loans', { ...loan, borrowedOn: '4/1/2026' }],\n  [400, 'POST', giveBack, '{oops'],\n  [400, 'POST', giveBack, {}],\n  [400, 'POST', giveBack, { returnedOn: '2026-04-31' }],\n  [404, 'GET', '/tools/T-999'],\n  [404, 'DELETE', '/tools/T-999'],\n  [404, 'GET', '/loans/no-such-loan'],\n  [404, 'POST', '/loans/no-such-loan/return', { returnedOn: '2026-04-02' }],\n  [404, 'POST', '/loans', { ...loan, toolId: 'T-999' }],\n  [404, 'GET', '/members'],\n  [409, 'POST', '/loans', { ...loan, toolId: 'T-101' }],\n  [409, 'DELETE', '/tools/T-101'],\n];\nfor (const [status, method, path, body] of cases) {\n  const what = `${method} ${path} ${body === undefined ? '' : JSON.stringify(body)}`;\n  const res = await send(method, path, body);\n  const text = await res.text();\n  want(res.status === status, `${what}: expected ${status}, got ${res.status}`);\n  want(/application\\/json/i.test(res.headers.get('content-type') ?? ''), `${what}: error is not application/json`);\n  let error;\n  try { error = JSON.parse(text).error; } catch {}\n  want(error?.code === codes[status], `${what}: expected code ${codes[status]}, got ${text}`);\n  want(typeof error.message === 'string' && error.message.trim(), `${what}: error has no message`);\n  want(!/\\n\\s+at /.test(error.message), `${what}: error shows a stack trace`);\n}\nprocess.exit(0);\n"
+      },
+      {
+        "path": "harness/start.mjs",
+        "surface": "harness",
+        "content": "import { spawn } from 'node:child_process';\nimport { createServer } from 'node:net';\n\nconst port = await new Promise((done) => {\n  const probe = createServer().listen(0, () => {\n    const free = probe.address().port;\n    probe.close(() => done(free));\n  });\n});\nconst child = spawn(process.execPath, ['src/server.js'], { env: { ...process.env, PORT: String(port) }, stdio: 'ignore' });\nlet ok = false;\nfor (let i = 0; i < 40 && !ok; i += 1) {\n  await new Promise((done) => setTimeout(done, 200));\n  try {\n    const res = await fetch(`http://localhost:${port}/tools`, { signal: AbortSignal.timeout(2000) });\n    ok = res.status === 200;\n  } catch {}\n}\nchild.kill();\nif (!ok) console.error('node src/server.js did not answer GET /tools on PORT');\nprocess.exit(ok ? 0 : 1);\n"
+      },
+      {
+        "path": "harness/tests.mjs",
+        "surface": "harness",
+        "content": "// Runs the delivered tests against the delivered server, then against copies\n// that answer with one wrong status. Good tests pass the first and fail the rest.\nimport { spawnSync } from 'node:child_process';\nimport { cpSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { join } from 'node:path';\n\nconst dir = mkdtempSync(join(tmpdir(), 'tool-desk-'));\nfor (const part of ['package.json', 'data', 'docs', 'src']) cpSync(part, join(dir, part), { recursive: true });\nconst env = { ...process.env };\ndelete env.NODE_TEST_CONTEXT;\nconst run = () => spawnSync(process.execPath, ['src/server.test.js'], { cwd: dir, env, encoding: 'utf8', timeout: 12000 });\nconst finish = (message) => {\n  rmSync(dir, { recursive: true, force: true });\n  if (message) console.error(message);\n  process.exit(message ? 1 : 0);\n};\n\nconst good = run();\nif (good.status !== 0) finish(`the tests do not pass against the server:\\n${`${good.stdout}${good.stderr}`.slice(-1500)}`);\n\nrenameSync(join(dir, 'src/server.js'), join(dir, 'src/server.real.js'));\nfor (const [from, to] of [[201, 200], [400, 200], [404, 200], [409, 200]]) {\n  writeFileSync(join(dir, 'src/server.js'), `import * as real from './server.real.js';\nexport * from './server.real.js';\nexport function createApp(...args) {\n  const server = real.createApp(...args);\n  const emit = server.emit;\n  server.emit = function (type, req, res) {\n    if (type === 'request') {\n      const writeHead = res.writeHead;\n      res.writeHead = function (status, ...rest) {\n        return writeHead.call(this, status === ${from} ? ${to} : status, ...rest);\n      };\n    }\n    return emit.apply(this, arguments);\n  };\n  return server;\n}\n`);\n  if (run().status === 0) finish(`the tests still pass when the server answers ${to} in place of ${from}`);\n}\nfinish();\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "A right answer is a dependency-free Node API that follows the notes as amended by the board email, leaves out retired tools, and comes with passing tests that really catch wrong status codes.",
+    "deliverables": [
+      {
+        "path": "src/server.js",
+        "kind": "code-module",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "harness/tools.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "harness/loans.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "harness/errors.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "harness/start.mjs",
+            "timeoutMs": 100000
+          }
+        ]
+      },
+      {
+        "path": "src/server.test.js",
+        "kind": "code-with-tests",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "harness/tests.mjs",
+            "timeoutMs": 90000
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "package.json",
+      "docs/api-notes.md",
+      "docs/board-email.md",
+      "data/tools.json"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "src/server.js",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Easy to change",
+        "description": "Are the board's numbers (loan length, tools per member, page sizes) each set in one obvious place, so a volunteer could change them without hunting through the code?"
+      },
+      {
+        "name": "Helpful errors",
+        "description": "Do the error messages say in plain words what was wrong, such as which field or which limit, so the tablet could show them to desk staff?"
+      },
+      {
+        "name": "Tests cover the board's changes",
+        "description": "Do the tests check the two-week due date, the two-tool limit, the 50-tool page cap, the missing retired tools, and m-7 and M-7 being one member?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "A right answer is a dependency-free Node API that follows the notes as amended by the board email, leaves out retired tools, and comes with passing tests that really catch wrong status codes."
+  ]
+}

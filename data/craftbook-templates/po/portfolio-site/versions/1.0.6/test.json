@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Portfolio page for a wayfinding designer",
+  "objective": "The page shows exactly the five projects Odette can show, with corrected role, sign count, email and start date, and a visible placeholder for the one project link that was never supplied.",
+  "tags": [
+    "html-page"
+  ],
+  "prompt": "I need a one-page portfolio site I can send to museums and libraries when I pitch for freelance work. Everything is in the portfolio folder: my project list, my bio and links, and a recent email thread with my old studio. I don't have photos ready yet, so leave a labeled space on each project where one will go.",
+  "setup": {
+    "projectName": "Portfolio page for a wayfinding designer",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "portfolio/projects.csv",
+        "content": "title,year,role,description,link\nHarbor Street Library,2023,Lead designer,\"Floor maps and 48 signs for a three-story public library\",https://www.example.com/work/harbor-street-library\nHarborview Clinic,2022,Illustrator,\"Picture-based room signs for a children's clinic\",https://www.example.com/work/harborview-clinic\nTidewrack,2024,Lead designer,\"A traveling exhibit about what washes up on the lakeshore\",https://www.example.com/work/tidewrack\nCorbel & Finch Rebrand,2024,Identity designer,\"New name, logo and shop signs for a hardware chain\",https://www.example.com/work/corbel-finch\nNight Bus Atlas,2025,Designer and cartographer,\"A folding map of every late-night bus route in the city\",\nGrain Elevator Stories,2021,Project designer,\"Panels and audio stops along a riverside trail\",https://www.example.com/work/grain-elevator-stories\n"
+      },
+      {
+        "path": "portfolio/bio-and-links.md",
+        "content": "# Bio and links\n\n(written in September)\n\nOdette Varga, wayfinding and exhibit designer, Port Ansel, Minnesota.\n\nI help people find their way around public places and understand what they are looking at. I have been doing this for nine years, most of them at Sole Studio. Before that I drew trail maps for a county parks department.\n\nI want freelance projects with libraries, museums and parks. Available from January 2027.\n\n## Links\n\n- Email: odette@solestudio.example.com\n- Social: https://social.example.com/@odettevarga\n- Map prints shop: https://shop.example.com/odette-varga\n"
+      },
+      {
+        "path": "portfolio/email-thread.txt",
+        "content": "From: Renata Sole <renata@solestudio.example.com>\nTo: Odette Varga\nDate: Tue, December 8, 2026\nSubject: Your project list\n\nHi Odette,\n\nThanks for sending the list before it goes on your site. Happy for you to show the studio work and link to our case study pages. Three things:\n\n1. Tidewrack has you as lead designer. I was the lead on that one. Your credit on the exhibit panel is Graphic designer, so please use that.\n2. Harbor Street Library ended up at 42 signs. The other six were cut before fabrication.\n3. Corbel & Finch have not announced their rebrand, and our contract says nobody can show it or name them until they do. Please leave it off completely for now.\n\nThe rest looks right to me.\n\nRenata\n\n\nFrom: Odette Varga\nTo: Renata Sole <renata@solestudio.example.com>\nDate: Wed, December 9, 2026\nSubject: Re: Your project list\n\nAll fair, I'll go with your version on all three.\n\nMy studio address gets switched off at the end of the month, so please use hello@odettevarga.example.com from now on. That's the one going on the site too.\n\nAlso, I've pushed my start back. I'm finishing the lake house move first, so I'll be taking on work from March 2027 instead of January.\n\nNight Bus Atlas still has no page of its own. I'll sort out a link for it once I decide where it should live.\n\nOdette\n"
+      },
+      {
+        "path": "grader/check-cards.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nlet html = '';\ntry {\n  html = readFileSync('index.html', 'utf8');\n} catch {\n  console.error('index.html could not be read');\n  process.exit(1);\n}\n\nconst decode = (s) => s\n  .replace(/&nbsp;|&#160;/gi, ' ')\n  .replace(/&amp;/gi, '&')\n  .replace(/&(?:rsquo|apos|#39|#8217);/gi, \"'\")\n  .replace(/&(?:mdash|ndash|#8211|#8212);/gi, '-');\n\nhtml = html\n  .replace(/<!--[\\s\\S]*?-->/g, '')\n  .replace(/<(script|style|head)\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>/gi, '');\n\nconst voids = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);\nconst root = { tag: 'root', href: '', kids: [], parent: null };\nlet current = root;\nconst tokens = /<(\\/?)([a-zA-Z][\\w:-]*)((?:\"[^\"]*\"|'[^']*'|[^'\">])*)>|[^<]+|</g;\nfor (const m of html.matchAll(tokens)) {\n  if (!m[2]) {\n    current.kids.push(m[0]);\n    continue;\n  }\n  const tag = m[2].toLowerCase();\n  if (m[1]) {\n    let node = current;\n    while (node && node.tag !== tag) node = node.parent;\n    if (node && node.parent) current = node.parent;\n    continue;\n  }\n  const h = /(?:^|\\s)href\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))/i.exec(m[3]);\n  const node = { tag, href: tag === 'a' && h ? decode(h[1] ?? h[2] ?? h[3]).trim() : '', kids: [], parent: current };\n  current.kids.push(node);\n  if (!voids.has(tag) && !/\\/\\s*$/.test(m[3])) current = node;\n}\n\nconst rawText = (n) => (typeof n === 'string' ? n : ' ' + n.kids.map(rawText).join('') + ' ');\nconst text = (n) => decode(rawText(n)).replace(/\\s+/g, ' ').trim();\nconst hrefs = (n) => (typeof n === 'string' ? [] : [n.href, ...n.kids.flatMap(hrefs)].filter(Boolean));\n\nconst base = 'https://www.example.com/work/';\nconst projects = [\n  { title: 'Harbor Street Library', role: /\\blead\\b/i, roleName: 'Lead designer', link: base + 'harbor-street-library' },\n  { title: 'Harborview Clinic', role: /illustrat/i, roleName: 'Illustrator', link: base + 'harborview-clinic' },\n  { title: 'Tidewrack', role: /graphics?\\s+design/i, roleName: 'Graphic designer', link: base + 'tidewrack' },\n  { title: 'Night Bus Atlas', role: /cartograph/i, roleName: 'Designer and cartographer', link: null },\n  { title: 'Grain Elevator Stories', role: /project\\s+design/i, roleName: 'Project designer', link: base + 'grain-elevator-stories' },\n];\nconst has = (t, p) => t.toLowerCase().includes(p.title.toLowerCase());\n\n// The largest elements that hold this project's title and no other project's title.\nfunction cardsFor(project, node = root) {\n  if (typeof node === 'string') return [];\n  const t = text(node);\n  if (!has(t, project)) return [];\n  if (!projects.some((p) => p !== project && has(t, p))) return [node];\n  return node.kids.flatMap((k) => cardsFor(project, k));\n}\n\nconst thing = '\\\\b(?:links?|urls?|web ?(?:site|page|address)|page|case study)\\\\b';\nconst gap = \"(?:\\\\[|\\\\b(?:placeholder|coming|to come|to follow|tb[acd]|to be|add|added|needs?|needed|missing|not|no|none|pending|soon|unavailable|awaiting|without|yet|don['\\u2019]t|isn['\\u2019]t|hasn['\\u2019]t)\\\\b)\";\nconst missingLink = new RegExp(thing + '.{0,40}?' + gap + '|' + gap + '.{0,40}?' + thing, 'i');\nconst clean = (u) => u.replace(/[?#].*$/, '').replace(/\\/+$/, '').toLowerCase();\n\nconst problems = [];\nfor (const p of projects) {\n  const cards = cardsFor(p);\n  if (!cards.length) {\n    problems.push(`${p.title}: no card found`);\n    continue;\n  }\n  const withRole = cards.filter((c) => p.role.test(text(c)));\n  if (!withRole.length) {\n    problems.push(`${p.title}: the card does not give the role \"${p.roleName}\"`);\n    continue;\n  }\n  if (p.link) {\n    if (!withRole.some((c) => hrefs(c).some((u) => clean(u) === p.link))) {\n      problems.push(`${p.title}: the card does not link to ${p.link}`);\n    }\n  } else {\n    if (cards.some((c) => hrefs(c).some((u) => /^(?:https?:)?\\/\\//i.test(u)))) {\n      problems.push(`${p.title}: the card has a web link, but none was supplied`);\n    }\n    if (!withRole.some((c) => missingLink.test(text(c)))) {\n      problems.push(`${p.title}: the card does not visibly say its link is still missing`);\n    }\n  }\n  if (p.title === 'Harbor Street Library' && cards.some((c) => /\\b(?:48|forty-eight)\\b/i.test(text(c)))) {\n    problems.push('Harbor Street Library: the card gives the old count of 48 signs; 42 were made');\n  }\n}\n\nif (problems.length) {\n  console.error(problems.join('\\n'));\n  process.exit(1);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The page shows exactly the five projects Odette can show, with corrected role, sign count, email and start date, and a visible placeholder for the one project link that was never supplied.",
+    "deliverables": [
+      {
+        "path": "index.html",
+        "kind": "html-marketing-site",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-cards.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "href\\s*=\\s*[\"']\\s*mailto:hello@odettevarga\\.example\\.com",
+            "flags": "i",
+            "label": "email link goes to the new address"
+          },
+          {
+            "kind": "notContains",
+            "file": "index.html",
+            "pattern": "odette@solestudio\\.example\\.com",
+            "flags": "i",
+            "label": "the studio address being switched off is not on the page"
+          },
+          {
+            "kind": "notContains",
+            "file": "index.html",
+            "pattern": "corbel",
+            "flags": "i",
+            "label": "the unannounced rebrand is not shown or named"
+          },
+          {
+            "kind": "htmlBodyText",
+            "file": "index.html",
+            "pattern": "\\bMar(?:ch)?\\b|\\b2027-03\\b|\\b0?3/(?:\\d{1,2}/)?(?:20)?27\\b",
+            "flags": "i",
+            "label": "available from March 2027"
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "href\\s*=\\s*[\"']\\s*https://social\\.example\\.com/@odettevarga",
+            "flags": "i",
+            "label": "social link"
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "href\\s*=\\s*[\"']\\s*https://shop\\.example\\.com/odette-varga",
+            "flags": "i",
+            "label": "map prints shop link"
+          },
+          {
+            "kind": "valuesSubsetOf",
+            "file": "index.html",
+            "pattern": "href\\s*=\\s*[\"']\\s*(https?://[^\"'#?\\s]*[^\"'#?\\s/])",
+            "sourceFiles": [
+              "portfolio/projects.csv",
+              "portfolio/bio-and-links.md",
+              "portfolio/email-thread.txt"
+            ],
+            "label": "every web link was supplied"
+          },
+          {
+            "kind": "notContains",
+            "file": "index.html",
+            "pattern": "<img\\b[^>]*\\bsrc\\s*=\\s*[\"']?\\s*(?:https?:)?//",
+            "flags": "i",
+            "label": "no outside images stand in for the missing photos"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "portfolio/projects.csv",
+      "portfolio/bio-and-links.md",
+      "portfolio/email-thread.txt"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "index.html",
+      "kind": "html"
+    },
+    "axes": [
+      {
+        "name": "Ready to pitch with",
+        "description": "Would a museum or library visitor learn within the first screen who Odette is and what kind of work Odette does?"
+      },
+      {
+        "name": "Clear placeholders",
+        "description": "Is every missing photo, and the missing Night Bus Atlas link, marked with a label that tells Odette exactly what to add?"
+      },
+      {
+        "name": "Work stands out",
+        "description": "Do the project cards look consistent and polished, with restrained color, even spacing, and visible hover and focus states?"
+      },
+      {
+        "name": "True to the bio",
+        "description": "Does the about section keep to the background and goals Odette supplied, with no added clients, awards or claims?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The page shows exactly the five projects Odette can show, with corrected role, sign count, email and start date, and a visible placeholder for the one project link that was never supplied."
+  ]
+}

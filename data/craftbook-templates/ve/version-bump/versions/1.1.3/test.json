@@ -1,0 +1,144 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Bump mooring-rates for the March 12 release",
+  "objective": "The project moves from 2.4.1 to 2.5.0 in every place it states its own version, including a constant left at 2.4.0, while the harbor-fixtures pin and the changelog history stay as they were.",
+  "tags": [
+    "code"
+  ],
+  "prompt": "We're releasing mooring-rates on March 12, 2026, and the project is in this folder. Can you work out what the next version number should be from what has changed since the last release, then update it everywhere the project states its version, changelog included? Please leave a record of what you changed in version-bump.json. Don't tag or publish anything, I'll do that myself.",
+  "setup": {
+    "projectName": "Bump mooring-rates for the March 12 release",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "package.json",
+        "surface": "workspace",
+        "content": "{\n  \"name\": \"mooring-rates\",\n  \"version\": \"2.4.1\",\n  \"description\": \"Berth fees for the Pell Harbor kiosk and office\",\n  \"type\": \"module\",\n  \"exports\": \"./src/index.js\",\n  \"engines\": {\n    \"node\": \">=20\"\n  },\n  \"devDependencies\": {\n    \"harbor-fixtures\": \"2.4.1\"\n  }\n}\n"
+      },
+      {
+        "path": "package-lock.json",
+        "surface": "workspace",
+        "content": "{\n  \"name\": \"mooring-rates\",\n  \"version\": \"2.4.1\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {\n    \"\": {\n      \"name\": \"mooring-rates\",\n      \"version\": \"2.4.1\",\n      \"devDependencies\": {\n        \"harbor-fixtures\": \"2.4.1\"\n      },\n      \"engines\": {\n        \"node\": \">=20\"\n      }\n    },\n    \"node_modules/harbor-fixtures\": {\n      \"version\": \"2.4.1\",\n      \"resolved\": \"https://registry.example.com/harbor-fixtures/-/harbor-fixtures-2.4.1.tgz\",\n      \"dev\": true\n    }\n  }\n}\n"
+      },
+      {
+        "path": "src/index.js",
+        "surface": "workspace",
+        "content": "export const VERSION = \"2.4.0\";\n\n// Cents per night.\nconst NIGHTLY = { small: 3200, medium: 4800, large: 7500 };\nconst POWER = 650;\n\nexport function quoteStay({ size, nights, powerHookup = false }) {\n  const rate = NIGHTLY[size];\n  if (!rate) throw new RangeError(`Unknown berth size: ${size}`);\n  const freeNights = Math.floor(nights / 7);\n  const berth = (nights - freeNights) * rate;\n  return berth + (powerHookup ? nights * POWER : 0);\n}\n\n// The kiosk still calls this one.\nexport function quoteNights(size, nights) {\n  return quoteStay({ size, nights });\n}\n\nexport function userAgent() {\n  return `mooring-rates/${VERSION}`;\n}\n"
+      },
+      {
+        "path": "README.md",
+        "surface": "workspace",
+        "content": "# mooring-rates\n\n![version](https://img.example.com/badge/version-2.4.1-blue) ![node](https://img.example.com/badge/node-20+-green)\n\nWorks out berth fees for the Pell Harbor kiosk and the harbor office. All amounts are in cents.\n\n## Install\n\nRelease tarballs are on the office shared drive:\n\n```sh\nnpm install ./mooring-rates-2.4.1.tgz\n```\n\n## Use\n\n```js\nimport { quoteStay, userAgent } from \"mooring-rates\";\n\nquoteStay({ size: \"medium\", nights: 3, powerHookup: true }); // 16350\nuserAgent(); // \"mooring-rates/2.4.1\"\n```\n\n`VERSION` and `userAgent()` report the version of the package you have installed.\n\n## Releases\n\nVersions follow semver, judged by what someone upgrading from the last published release would see.\n\nOur sample stays come from `harbor-fixtures`. Dov Lindqvist's team releases that on its own schedule, so leave the pin alone until they tell us a new one is ready.\n"
+      },
+      {
+        "path": "CHANGELOG.md",
+        "surface": "workspace",
+        "content": "# Changelog\n\n## [Unreleased]\n\n### Removed\n\n- `quoteNights()` is gone. Call `quoteStay()` instead. (February 9)\n\n### Added\n\n- `quoteStay()` takes an optional `powerHookup` flag that adds $6.50 a night. Leave it out and nothing is added. (February 17)\n\n### Fixed\n\n- Stays of 14 nights or more now get every seventh night free, not just the first one. (February 20)\n\n### Changed\n\n- `quoteNights()` is back, because the kiosk still calls it. It takes the same arguments and returns a total in cents, as it did in the last release. Removing it will wait for a later major version. (February 26)\n\n## [2.4.1] - 2026-01-14\n\n### Fixed\n\n- An unknown berth size throws a `RangeError` instead of quoting $0.\n\n## [2.4.0] - 2025-11-03\n\n### Added\n\n- `userAgent()`, so the kiosk can say which release it is running.\n\n## [2.3.0] - 2025-08-19\n\n### Added\n\n- Large berths.\n"
+      },
+      {
+        "path": "graders/project.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from \"node:fs\";\nimport { resolve } from \"node:path\";\nimport { pathToFileURL } from \"node:url\";\n\nconst NEW = \"2.5.0\";\nconst PIN = \"2.4.1\";\nconst read = (f) => readFileSync(resolve(f), \"utf8\").replace(/\\r\\n/g, \"\\n\");\nconst check = (ok, message) => {\n  if (!ok) {\n    console.error(message);\n    process.exit(1);\n  }\n};\n\nconst pkg = JSON.parse(read(\"package.json\"));\ncheck(pkg.name === \"mooring-rates\" && pkg.version === NEW, `package.json should be mooring-rates ${NEW}`);\ncheck(pkg.devDependencies?.[\"harbor-fixtures\"] === PIN, \"package.json: the harbor-fixtures pin changed\");\n\nconst lock = JSON.parse(read(\"package-lock.json\"));\nconst root = lock.packages?.[\"\"];\nconst dep = lock.packages?.[\"node_modules/harbor-fixtures\"];\ncheck(lock.version === NEW, `package-lock.json: top-level version is not ${NEW}`);\ncheck(root?.version === NEW, `package-lock.json: root package version is not ${NEW}`);\ncheck(root.devDependencies?.[\"harbor-fixtures\"] === PIN, \"package-lock.json: the harbor-fixtures pin changed\");\ncheck(dep?.version === PIN && String(dep.resolved).includes(`harbor-fixtures-${PIN}.tgz`), \"package-lock.json: the harbor-fixtures entry changed\");\n\nconst readme = read(\"README.md\");\nfor (const s of [`version-${NEW}`, `mooring-rates-${NEW}.tgz`, `mooring-rates/${NEW}`]) {\n  check(readme.includes(s), `README.md: missing ${s}`);\n}\ncheck(!/2\\.4\\.[01]/.test(readme), \"README.md still has an old version\");\n\nconst mod = await import(pathToFileURL(resolve(\"src/index.js\")).href);\ncheck(mod.VERSION === NEW, `VERSION is ${mod.VERSION}, not ${NEW}`);\ncheck(mod.userAgent() === `mooring-rates/${NEW}`, \"userAgent() reports the wrong version\");\ncheck(mod.quoteStay({ size: \"medium\", nights: 14 }) === 57600, \"quoteStay() behavior changed\");\ncheck(mod.quoteStay({ size: \"small\", nights: 2, powerHookup: true }) === 7700, \"powerHookup pricing changed\");\ncheck(mod.quoteNights?.(\"large\", 3) === 22500, \"quoteNights() changed or is missing\");\n\nconst log = read(\"CHANGELOG.md\");\nconst start = log.search(/^#+\\s*\\[?v?2\\.5\\.0\\b/m);\nconst past = log.indexOf(\"## [2.4.1] - 2026-01-14\");\ncheck(start >= 0, \"CHANGELOG.md has no 2.5.0 heading\");\ncheck(past > start, \"CHANGELOG.md: the 2.4.1 heading was changed or is out of order\");\nconst section = log.slice(start, past);\nfor (const s of [\"powerHookup\", \"seventh night\", \"quoteNights\"]) {\n  check(section.includes(s), `CHANGELOG.md: the 2.5.0 section lost the ${s} note`);\n}\nconst history = [\"## [2.4.1] - 2026-01-14\", \"### Fixed\", \"- An unknown berth size throws a `RangeError` instead of quoting $0.\", \"## [2.4.0] - 2025-11-03\", \"### Added\", \"- `userAgent()`, so the kiosk can say which release it is running.\", \"## [2.3.0] - 2025-08-19\", \"### Added\", \"- Large berths.\"];\nconst kept = log.slice(past).split(\"\\n\").map((l) => l.trim()).filter(Boolean);\ncheck(kept.join(\"\\n\") === history.join(\"\\n\"), \"CHANGELOG.md: past entries were changed\");\n"
+      },
+      {
+        "path": "graders/record.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from \"node:fs\";\n\nconst record = JSON.parse(readFileSync(\"version-bump.json\", \"utf8\"));\n// The old version each file carried. The changelog heading may have read \"Unreleased\".\nconst expected = {\n  \"package.json\": \"2.4.1\",\n  \"package-lock.json\": \"2.4.1\",\n  \"src/index.js\": \"2.4.0\",\n  \"README.md\": \"2.4.1\",\n  \"CHANGELOG.md\": \"\",\n};\n\nfunction entriesFor(file, node, out = []) {\n  if (!node || typeof node !== \"object\") return out;\n  const name = new RegExp(`^(\\\\S*/)?${file.replace(/\\./g, \"\\\\.\")}(?![\\\\w.-])`);\n  for (const [key, value] of Object.entries(node)) {\n    if (name.test(key)) out.push(JSON.stringify(value));\n    if (!Array.isArray(node) && typeof value === \"string\" && name.test(value)) out.push(JSON.stringify(node));\n    entriesFor(file, value, out);\n  }\n  return out;\n}\n\nfor (const [file, old] of Object.entries(expected)) {\n  const ok = entriesFor(file, record).some((text) => text.includes(\"2.5.0\") && text.includes(old));\n  if (!ok) {\n    console.error(`version-bump.json: no entry for ${file} going from ${old || \"its old heading\"} to 2.5.0`);\n    process.exit(1);\n  }\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The project moves from 2.4.1 to 2.5.0 in every place it states its own version, including a constant left at 2.4.0, while the harbor-fixtures pin and the changelog history stay as they were.",
+    "deliverables": [
+      {
+        "path": "src/index.js",
+        "kind": "code-module",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "graders/project.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "jsonPathEquals",
+            "file": "package.json",
+            "path": "version",
+            "value": "2.5.0",
+            "label": "package.json is at 2.5.0"
+          },
+          {
+            "kind": "contains",
+            "file": "src/index.js",
+            "pattern": "VERSION\\s*=\\s*[\"'`]2\\.5\\.0[\"'`]",
+            "label": "The VERSION constant is 2.5.0"
+          },
+          {
+            "kind": "contains",
+            "file": "README.md",
+            "pattern": "badge/version-2\\.5\\.0",
+            "label": "The README badge shows 2.5.0"
+          },
+          {
+            "kind": "contains",
+            "file": "CHANGELOG.md",
+            "pattern": "^#{1,3}\\s*\\[?v?2\\.5\\.0\\]?.*(2026-03-12|March 12(th)?,? 2026|12 March 2026|0?3/12/(20)?26)",
+            "flags": "im",
+            "label": "The changelog has a 2.5.0 heading dated March 12, 2026"
+          }
+        ]
+      },
+      {
+        "path": "version-bump.json",
+        "kind": "json",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "graders/record.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "contains",
+            "file": "version-bump.json",
+            "pattern": "\"[^\"\\n]*(search|scan|grep|remain|residual|leftover|left|still|occurrence|match|found|hits|reference|sweep)[^\"\\n]*\"\\s*:",
+            "flags": "i",
+            "label": "The record reports the search for the old version"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    }
+  },
+  "rubric": {
+    "artifact": {
+      "path": "version-bump.json",
+      "kind": "json"
+    },
+    "axes": [
+      {
+        "name": "Leftovers explained",
+        "description": "Does version-bump.json say that the remaining 2.4.1 matches are the harbor-fixtures pin and the past changelog entry, so the reader knows they were left on purpose?"
+      },
+      {
+        "name": "Stale constant flagged",
+        "description": "Does version-bump.json make it clear that the VERSION constant was at 2.4.0, not 2.4.1, before this change?"
+      },
+      {
+        "name": "Notes left alone",
+        "description": "Are the release notes under the new changelog heading still worded as the team wrote them?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The project moves from 2.4.1 to 2.5.0 in every place it states its own version, including a constant left at 2.4.0, while the harbor-fixtures pin and the changelog history stay as they were."
+  ]
+}

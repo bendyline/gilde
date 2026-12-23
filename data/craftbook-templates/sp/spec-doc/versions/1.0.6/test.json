@@ -1,0 +1,146 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Design doc for moving confirmation emails out of checkout",
+  "objective": "The doc proposes a Postgres-backed send queue run by tide-mailer, uses the follow-up email's values over the kickoff's, counts only real mail-timeout losses (131), and leaves the new Postlark sending limit as an open question.",
+  "tags": [
+    "data"
+  ],
+  "prompt": "I need a design doc for getting our booking confirmation emails out of the checkout request, so Ines can approve it at next Thursday's review. Our meeting notes and Ines's follow-up are in notes/, the outage log is data/incidents.csv, and the current code is src/checkout.js. Say near the top how many real checkouts we lost to mail timeouts in total, because that's the first thing Ines will ask. Just the doc for now, please don't change any code.",
+  "setup": {
+    "projectName": "Design doc for moving confirmation emails out of checkout",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "notes/kickoff.md",
+        "surface": "workspace",
+        "content": "# Kickoff: confirmation emails\n\nMonday, April 5, 2027\nPresent: Ines Okafor (platform lead, approves the design), Ravi Lindqvist (booking), Marta Quill (support)\n\n## What goes wrong today\n\n- `POST /bookings` in booking-api inserts the booking and calls Postlark (our email provider) inside the same database transaction.\n- The load balancer gives up after 15 seconds. Our mail client waits up to 20. When Postlark is slow the customer sees an error and the booking is rolled back.\n- Marta: a few customers got a confirmation for a booking that does not exist. That is the worst version of this.\n- Outage log is in data/incidents.csv. The staging rows are our own load tests, no customers involved.\n\n## What we want\n\n- Checkout works whether or not Postlark is up.\n- No confirmation is ever lost. A second copy now and then is fine. Postlark does not remove duplicates for us.\n- 95% of confirmations sent within 5 minutes of booking.\n- Fully live before the summer code freeze on Friday, May 28.\n\n## Other points\n\n- Ravi suggested a Redis queue. Ines will check with hosting.\n- We have two background services with similar names. tide-mailer sends the nightly receipts, is ours, and already has the Postlark key and access to the booking database (Postgres). tide-notify sends the SMS sailing alerts and belongs to Harbor Ops. SMS alerts are not part of this work.\n- The response from `POST /bookings` can't change. The mobile app that is already in the stores reads it.\n- Email templates stay as they are.\n- Keep sent emails in the queue for 90 days so support can look things up.\n- Busiest time is summer Saturdays, about 40 bookings a minute.\n- Ravi and Jo Tran will build it, alongside their normal work.\n"
+      },
+      {
+        "path": "notes/follow-up-from-ines.txt",
+        "surface": "workspace",
+        "content": "From: Ines Okafor <ines@tidewater.example.com>\nTo: Ravi Lindqvist <ravi@tidewater.example.com>\nCc: Marta Quill <marta@tidewater.example.com>\nDate: Thursday, April 8, 2027\nSubject: Re: Confirmation emails, a few changes since Monday\n\nHi Ravi,\n\nSome things moved after the kickoff:\n\n- No Redis. Our hosting contract doesn't let us add any new service before the fall. Please work with the Postgres database we already have.\n- The code freeze was pulled forward two weeks. It is now Friday, May 14, and this has to be fully live before then.\n- Marta checked with the gate staff. Plenty of people book on the dock and walk straight to the gate, so five minutes is too slow. Let's aim for 99% of confirmations sent within 2 minutes.\n- Privacy came back on the queue. Customer email addresses have to be deleted 30 days after the email is sent, not 90. Please have the design say so.\n- We switch to a new Postlark plan on May 1. The old plan let us send 14 emails a second. I've asked what the new one allows and haven't heard back.\n\nI also want to be able to turn this off without a deploy if it misbehaves on a Saturday.\n\nEverything else from Monday stands.\n\nInes\n"
+      },
+      {
+        "path": "data/incidents.csv",
+        "surface": "workspace",
+        "content": "incident,date,service,environment,cause,failed_checkouts\nINC-201,2027-01-09,booking-api,production,mail_timeout,41\nINC-204,2027-01-23,booking-api,production,card_gateway,58\nINC-209,2027-02-06,booking-api,staging,mail_timeout,19\nINC-212,2027-02-20,booking-api,production,mail_timeout,67\nINC-215,2027-03-06,booking-api,production,mail_timeout,23\n"
+      },
+      {
+        "path": "src/checkout.js",
+        "surface": "workspace",
+        "content": "// booking-api: handler behind POST /bookings\n\nconst MAIL_TIMEOUT_MS = 20_000;\n\nexport async function createBooking(db, postlark, input) {\n  const booking = await db.transaction(async (tx) => {\n    const row = await tx.one(\n      `INSERT INTO bookings (sailing_id, customer_name, customer_email, seats)\n       VALUES ($1, $2, $3, $4)\n       RETURNING id, reference, sailing_id, seats`,\n      [input.sailingId, input.name, input.email, input.seats]\n    );\n\n    // Throws on timeout, which rolls the booking back.\n    await postlark.send(\n      {\n        template: 'booking-confirmation',\n        to: input.email,\n        data: { name: input.name, reference: row.reference, seats: row.seats },\n      },\n      { timeoutMs: MAIL_TIMEOUT_MS }\n    );\n\n    return row;\n  });\n\n  return {\n    status: 201,\n    body: {\n      id: booking.id,\n      reference: booking.reference,\n      sailingId: booking.sailing_id,\n      seats: booking.seats,\n    },\n  };\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The doc proposes a Postgres-backed send queue run by tide-mailer, uses the follow-up email's values over the kickoff's, counts only real mail-timeout losses (131), and leaves the new Postlark sending limit as an open question.",
+    "deliverables": [
+      {
+        "path": "{{task.dir}}/spec.md",
+        "kind": "markdown-report",
+        "artifact": true,
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/spec.md",
+            "artifact": true,
+            "pattern": "\\b131\\b",
+            "label": "131 real checkouts lost to mail timeouts (production mail_timeout rows only)"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/spec.md",
+            "artifact": true,
+            "pattern": "\\bMay\\s+14(?:th)?\\b|\\b14(?:th)?\\s+(?:of\\s+)?May\\b|\\b2027-05-14\\b|\\b0?5/14\\b|\\b14[/.]0?5[/.](?:20)?27\\b",
+            "flags": "i",
+            "label": "the current code freeze date, May 14"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/spec.md",
+            "artifact": true,
+            "pattern": "(?:\\b99(?:\\.0+)?[\\s*]*(?:%|percent|per cent)|\\bp99\\b|\\b99th\\b|\\b99\\s+(?:in|out of)\\s+(?:every\\s+)?100)[\\s\\S]{0,200}?(?:\\b(?:2|two)[-\\s*\\u2010\\u2011]*min|\\b120[-\\s*\\u2010\\u2011]*s)|(?:\\b(?:2|two)[-\\s*\\u2010\\u2011]*min|\\b120[-\\s*\\u2010\\u2011]*s)[\\s\\S]{0,200}?(?:\\b99(?:\\.0+)?[\\s*]*(?:%|percent|per cent)|\\bp99\\b|\\b99th\\b|\\b99\\s+(?:in|out of)\\s+(?:every\\s+)?100)",
+            "flags": "i",
+            "label": "the current delivery target, 99% within 2 minutes"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/spec.md",
+            "artifact": true,
+            "pattern": "\\b(?:30|thirty)[-\\s*\\u2010\\u2011]*(?:\\(30\\)\\s*)?(?:calendar[-\\s]+)?days?\\b|\\b30\\s?d\\b",
+            "flags": "i",
+            "label": "customer addresses deleted after 30 days"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/spec.md",
+            "artifact": true,
+            "pattern": "(?:^|\\n)#{1,6}[^\\n]*(?:\\bopen\\b|unresolved|outstanding|unknown|undecided|unanswered)[^\\n]*\\n[\\s\\S]*?(?:\\brates?\\b|\\blimit|\\bquota|\\bcaps?\\b|\\bceiling|throttl|throughput|how (?:many|fast)|what[^\\n]{0,80}(?:allow|permit))",
+            "flags": "i",
+            "label": "the new Postlark plan's sending limit is listed as an open question"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/spec.md",
+            "artifact": true,
+            "pattern": "(?:^|\\n)#{1,6}[^\\n]*(?:non[-\\s\\u2010\\u2011\\u2013]*(?:goal|objective)|out[-\\s]of[-\\s]scope|not in scope)[^\\n]*\\n(?:(?!\\n#{1,2}\\s)[\\s\\S])*?(?:\\bSMS\\b|\\btext[-\\s](?:message|alert)|tide-notify|sailing alert)|(?:\\bSMS\\b|\\btext[-\\s](?:message|alert)|tide-notify|sailing alert)[^\\n]{0,160}(?:out of scope|not in scope|unchanged|untouched|not part of|not (?:be )?(?:chang|touch|affect))",
+            "flags": "i",
+            "label": "SMS sailing alerts are ruled out of scope"
+          },
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/spec.md",
+            "artifact": true,
+            "pattern": "tide[-\\s_\\u2010\\u2011]?mailer",
+            "flags": "i",
+            "label": "names tide-mailer, the team's own mail service"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "notes/kickoff.md",
+      "notes/follow-up-from-ines.txt",
+      "data/incidents.csv",
+      "src/checkout.js"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "{{task.dir}}/spec.md",
+      "kind": "markdown"
+    },
+    "axes": [
+      {
+        "name": "Buildable",
+        "description": "Could Ravi and Jo start building from this doc, given its table definition, the change to createBooking, and the send, retry and cleanup steps?"
+      },
+      {
+        "name": "Decisions justified",
+        "description": "Does the doc explain why the Postgres queue beats real alternatives, including Redis and simply shortening the mail timeout, and say what the chosen design gives up?"
+      },
+      {
+        "name": "Safe to back out",
+        "description": "Does the rollout say exactly how to turn the change off without a deploy, and what happens to emails already waiting in the queue?"
+      },
+      {
+        "name": "Ready for Ines",
+        "description": "Can Ines find the problem, the size of the loss, the deadline and the decisions still needed without opening the notes?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The doc proposes a Postgres-backed send queue run by tide-mailer, uses the follow-up email's values over the kickoff's, counts only real mail-timeout losses (131), and leaves the new Postlark sending limit as an open question."
+  ]
+}

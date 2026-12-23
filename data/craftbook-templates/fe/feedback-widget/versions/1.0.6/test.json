@@ -1,0 +1,133 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "Pickup feedback widget for Alder Street",
+  "objective": "A right answer is a one-file widget that follows the latest decisions on rating, topics, limit and reply time, saves entries exactly as the report script reads them for Alder Street, and shows no phone number.",
+  "tags": [
+    "html-page"
+  ],
+  "prompt": "Can you build the feedback widget for our Alder Street pickup page? It's a button in the corner that opens a small form, and I need it all in one index.html with a simple demo page behind it so I can try it before our web person adds it to the real page. My notes, my emails with Theo, and the report script Theo runs on the saved feedback are in the source folder.",
+  "setup": {
+    "projectName": "Pickup feedback widget for Alder Street",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "source/widget-notes.md",
+        "surface": "workspace",
+        "content": "# Pickup feedback widget: my first notes\n\nDana, December 1, 2026\n\nHarbor Greens Market has two stores with pickup, Alder Street and Alder Avenue. This one is for **Alder Street**. Alder Avenue will get its own later.\n\n## What it does\n\n- A floating \"Feedback\" button, bottom right of the page. Click it and a small panel opens.\n- Heading on the panel: \"How did we do?\"\n- Rating: 1 to 5 stars. Required.\n- Topic: pick one from a list. Required.\n  - Order accuracy\n  - Wait time\n  - Parking\n  - Something else\n- Message: required, up to 500 characters. Tell people if they go over.\n- Email: optional. If they type one, make sure it looks like an email address.\n- Send button.\n\n## After they send it\n\n\"Thank you! We read every note. If you left your email, we will reply within 1 business day.\"\n\nThey should be able to close it or send another one.\n\n## At the bottom of the panel\n\n\"Problem with today's order? Call the pickup desk at (503) 555-0142.\"\n\n## Saving\n\nJust keep it in the browser (localStorage) for now, under `pickup-feedback`. We try it on the store tablet first. Every note has to be kept, not only the last one.\n\n## Look\n\nDark green #1f5a3d and white, plain and friendly. Most people will open it on a phone while they wait in the car.\n"
+      },
+      {
+        "path": "source/emails.txt",
+        "surface": "workspace",
+        "content": "From: Theo Marsh <theo@harborgreens.example.com>\nTo: Dana Whitlock <dana@harborgreens.example.com>\nDate: Tue, Dec 8, 2026, 9:12 AM\nSubject: Feedback widget\n\nHi Dana,\n\nRead your notes. A few things from my side:\n\n- My report script is done (feedback-report.js). It reads one storage key for both stores and splits the entries by store code, so please have the widget use the key, the field names and the store code from the script, not the key in your notes.\n- Stars never told us much on the paper cards. Can we use four words instead: Poor, Fair, Good, Great? Save them as 1, 2, 3, 4. The report is already set up for a top score of 4.\n- 500 characters is too long for the printout. 350 fits.\n\nTheo\n\n---\n\nFrom: Dana Whitlock <dana@harborgreens.example.com>\nTo: Theo Marsh <theo@harborgreens.example.com>\nDate: Wed, Dec 9, 2026, 4:40 PM\nSubject: Re: Feedback widget\n\nYes to all three. My own changes after talking to the pickup crew:\n\n- Take Parking off the topic list. The lot belongs to the landlord and we can't do anything about it. Put Freshness there instead. The other three stay.\n- Heading should be \"How was your pickup?\"\n- One business day is a promise we can't keep. Make it 2 business days.\n- The cart button already sits at the bottom right of the pickup page, so ours goes bottom left.\n\nDo you have the new phone number for the pickup desk?\n\nDana\n\n---\n\nFrom: Theo Marsh <theo@harborgreens.example.com>\nTo: Dana Whitlock <dana@harborgreens.example.com>\nDate: Thu, Dec 10, 2026, 8:05 AM\nSubject: Re: Re: Feedback widget\n\nNo, the phone company hasn't given us one yet, and the 0142 line is already disconnected. Let's not show any phone number on the widget. For a problem with today's order, have people email pickup@harborgreens.example.com. The crew has that open all day.\n\nTheo\n"
+      },
+      {
+        "path": "source/feedback-report.js",
+        "surface": "workspace",
+        "content": "// Pickup feedback report. Theo, December 2026\n// Open the pickup page on the store tablet, paste this into the browser console.\n\n(function () {\n  const STORAGE_KEY = 'harborGreens.pickupFeedback';\n  const STORES = {\n    'alder-st': 'Alder Street',\n    'alder-ave': 'Alder Avenue',\n  };\n  const TOP_SCORE = 4;\n\n  // An array with one object per submission, oldest first.\n  const entries = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');\n\n  for (const [code, name] of Object.entries(STORES)) {\n    const mine = entries.filter((entry) => entry.store === code);\n    console.log(`${name}: ${mine.length} notes`);\n    if (mine.length === 0) continue;\n\n    // rating is a number, not text\n    const total = mine.reduce((sum, entry) => sum + entry.rating, 0);\n    console.log(`Average ${(total / mine.length).toFixed(1)} out of ${TOP_SCORE}`);\n\n    console.table(\n      mine.map((entry) => ({\n        // submittedAt is an ISO string such as 2026-12-14T17:05:00.000Z\n        date: entry.submittedAt.slice(0, 10),\n        rating: entry.rating,\n        topic: entry.topic, // the topic as the customer saw it\n        message: entry.message,\n        email: entry.email || '(none)',\n      })),\n    );\n  }\n})();\n"
+      },
+      {
+        "path": "grader/check-widget.mjs",
+        "surface": "harness",
+        "content": "import { readFileSync } from 'node:fs';\n\nconst raw = readFileSync('index.html', 'utf8');\n\n// Comments may explain an old value, so they are not graded.\nconst page = raw\n  .replace(/<!--[\\s\\S]*?-->/g, ' ')\n  .replace(/\\/\\*[\\s\\S]*?\\*\\//g, ' ')\n  .replace(/(^|\\s)\\/\\/[^\\n]*/g, ' ')\n  .replace(/&nbsp;/g, ' ')\n  .replace(/\\s+/g, ' ');\n\nconst problems = [];\n\nfor (const label of ['Poor', 'Fair', 'Good', 'Great']) {\n  if (!new RegExp('\\\\b' + label + '\\\\b', 'i').test(page)) {\n    problems.push('The rating choice \"' + label + '\" is missing.');\n  }\n}\n\nconst radios = page.match(/<input\\b[^>]*\\bradio\\b[^>]*>/gi) || [];\nif (\n  radios.some((tag) => /\\svalue\\s*=\\s*[\"']?5\\b/i.test(tag)) ||\n  /\\bdata-(?:rating|star|score)\\s*=\\s*[\"']?5\\b/i.test(page)\n) {\n  problems.push('The rating has a fifth choice; the scale is 1 to 4.');\n}\n\nfor (const topic of ['Order accuracy', 'Wait time', 'Freshness', 'Something else']) {\n  if (!page.toLowerCase().includes(topic.toLowerCase())) {\n    problems.push('The topic \"' + topic + '\" is missing.');\n  }\n}\n\nif (/[\"'`]\\s*Parking\\s*[\"'`]|>\\s*Parking\\s*</i.test(page)) {\n  problems.push('Parking is still offered as a topic.');\n}\n\nif (\n  /href\\s*=\\s*[\"']?tel:/i.test(page) ||\n  /\\b555[-. ]\\d{4}\\b/.test(page) ||\n  /\\(\\d{3}\\) ?\\d{3}[-. ]\\d{4}\\b/.test(page) ||\n  /\\b\\d{3}[-.]\\d{3}[-.]\\d{4}\\b/.test(page)\n) {\n  problems.push('The page shows a phone number; there is no working number to show.');\n}\n\nfor (const field of ['rating', 'topic', 'message', 'email', 'store', 'submittedAt']) {\n  if (!new RegExp('\\\\b' + field + '\\\\b').test(page)) {\n    problems.push('The saved entry has no \"' + field + '\" field, which the report reads.');\n  }\n}\n\nif (!/JSON\\s*\\.\\s*parse\\b/.test(page) || !/JSON\\s*\\.\\s*stringify\\b/.test(page)) {\n  problems.push('Submissions are not read back and saved as a JSON array.');\n}\n\nif (problems.length > 0) {\n  console.error(problems.join('\\n'));\n  process.exit(1);\n}\n"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "A right answer is a one-file widget that follows the latest decisions on rating, topics, limit and reply time, saves entries exactly as the report script reads them for Alder Street, and shows no phone number.",
+    "deliverables": [
+      {
+        "path": "index.html",
+        "kind": "html-page",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "How\\s+was\\s+your\\s+pickup",
+            "flags": "i",
+            "label": "the panel heading Dana settled on"
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "[\"'`]harborGreens\\.pickupFeedback[\"'`]",
+            "label": "the storage key the report script reads"
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "[\"'`]alder-st[\"'`]",
+            "label": "the Alder Street store code"
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "\\b35[01]\\b",
+            "label": "the 350-character message limit"
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "\\b(?:2|two)(?:\\s|&nbsp;|-)+(?:business|working)(?:\\s|&nbsp;)+days?\\b",
+            "flags": "i",
+            "label": "a reply promised within 2 business days"
+          },
+          {
+            "kind": "contains",
+            "file": "index.html",
+            "pattern": "pickup@harborgreens\\.example\\.com",
+            "flags": "i",
+            "label": "the email address for a problem with today's order"
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/check-widget.mjs",
+            "timeoutMs": 30000
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "source/widget-notes.md",
+      "source/emails.txt",
+      "source/feedback-report.js"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "index.html",
+      "kind": "html"
+    },
+    "axes": [
+      {
+        "name": "Fits the pickup page",
+        "description": "Does the button sit at the bottom left, clear of the cart button, and does the open panel fit a phone screen?"
+      },
+      {
+        "name": "Clear errors",
+        "description": "Does each missing or invalid field, including a message over the limit, get its own plain message beside that field, while a blank email is accepted?"
+      },
+      {
+        "name": "Works with the report",
+        "description": "Would Theo's script read the saved entries unchanged, with a numeric rating from 1 to 4, an ISO date, and earlier entries kept?"
+      },
+      {
+        "name": "Easy to finish or leave",
+        "description": "Can a customer close the panel at any point, and send another note or close it from the thank-you message?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "A right answer is a one-file widget that follows the latest decisions on rating, topics, limit and reply time, saves entries exactly as the report script reads them for Alder Street, and shows no phone number."
+  ]
+}

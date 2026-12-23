@@ -1,0 +1,133 @@
+{
+  "schemaVersion": 1,
+  "mode": "workflow",
+  "title": "September net sales by shop",
+  "objective": "The query returns every shop's September 2026 order count and net sales in dollars, using local time, both finished statuses, no practice sales, and refunds taken off once per order.",
+  "tags": [
+    "data"
+  ],
+  "prompt": "Can you write me a SQL query, saved as query.sql, that shows September 2026 net sales and the number of orders for each of our shops? It's for the shop managers' meeting, so put the best shop first, and tell me in a couple of lines what it shows. The till database is in the db folder (it's SQLite), and Theo's notes on how we count things are in notes/till-notes.md.",
+  "setup": {
+    "projectName": "September net sales by shop",
+    "managedWorkspaceWritePolicy": "allow",
+    "worker": {
+      "name": "Robin",
+      "role": "Workflow Operator",
+      "about": "Does the requested work from the supplied project files and finishes it."
+    },
+    "files": [
+      {
+        "path": "db/schema.sql",
+        "content": "-- Tallow & Pine Coffee, till database (SQLite)\n\nCREATE TABLE shops (\n  shop_id INTEGER PRIMARY KEY,\n  name    TEXT NOT NULL\n);\n\nCREATE TABLE orders (\n  order_id    INTEGER PRIMARY KEY,\n  shop_id     INTEGER NOT NULL REFERENCES shops (shop_id),\n  placed_at   TEXT NOT NULL,   -- UTC, 'YYYY-MM-DD HH:MM:SS'\n  status      TEXT NOT NULL,   -- open, completed, closed, void\n  is_training INTEGER          -- 1 = practice sale; older tills leave this empty\n);\n\nCREATE TABLE order_lines (\n  order_id         INTEGER NOT NULL REFERENCES orders (order_id),\n  line_no          INTEGER NOT NULL,\n  product          TEXT NOT NULL,\n  qty              INTEGER NOT NULL,\n  unit_price_cents INTEGER NOT NULL,\n  PRIMARY KEY (order_id, line_no)\n);\n\n-- An order can have more than one refund.\nCREATE TABLE refunds (\n  refund_id    INTEGER PRIMARY KEY,\n  order_id     INTEGER NOT NULL REFERENCES orders (order_id),\n  amount_cents INTEGER NOT NULL,   -- positive number\n  refunded_at  TEXT NOT NULL       -- UTC\n);\n",
+        "surface": "workspace"
+      },
+      {
+        "path": "db/seed.sql",
+        "content": "INSERT INTO shops (shop_id, name) VALUES\n  (1, 'Harbor Street'),\n  (2, 'Harbor Square'),\n  (3, 'Mill Lane'),\n  (4, 'Foundry');\n\nINSERT INTO orders (order_id, shop_id, placed_at, status, is_training) VALUES\n  (101, 1, '2026-09-01 03:15:00', 'completed', NULL),\n  (102, 1, '2026-09-01 14:05:00', 'completed', NULL),\n  (103, 1, '2026-09-09 16:40:00', 'closed', 0),\n  (104, 1, '2026-09-18 17:20:00', 'closed', 0),\n  (105, 1, '2026-09-20 15:00:00', 'void', 0),\n  (106, 1, '2026-10-01 02:30:00', 'closed', 0),\n  (107, 2, '2026-09-15 19:00:00', 'closed', 1),\n  (108, 2, '2026-10-01 15:10:00', 'closed', 0),\n  (109, 3, '2026-09-03 15:30:00', 'completed', NULL),\n  (110, 3, '2026-09-12 18:45:00', 'completed', NULL),\n  (111, 3, '2026-09-22 13:55:00', 'completed', NULL),\n  (112, 3, '2026-09-27 20:10:00', 'open', NULL),\n  (113, 4, '2026-09-05 14:20:00', 'closed', 0),\n  (114, 4, '2026-09-14 16:00:00', 'closed', 0),\n  (115, 4, '2026-09-25 22:35:00', 'closed', NULL),\n  (116, 4, '2026-08-28 17:00:00', 'completed', NULL);\n\nINSERT INTO order_lines (order_id, line_no, product, qty, unit_price_cents) VALUES\n  (101, 1, 'Night Shift 12 oz', 2, 1800),\n  (102, 1, 'Ridgeline 12 oz', 1, 1850),\n  (102, 2, 'Drip coffee', 2, 450),\n  (103, 1, 'House Blend 12 oz', 3, 1600),\n  (104, 1, 'Hand grinder', 1, 12500),\n  (104, 2, 'Ridgeline 12 oz', 2, 1850),\n  (105, 1, 'House Blend 12 oz', 1, 1600),\n  (106, 1, 'Decaf 12 oz', 4, 1625),\n  (107, 1, 'Ridgeline 12 oz', 5, 1850),\n  (108, 1, 'House Blend 12 oz', 2, 1600),\n  (109, 1, 'Ridgeline 12 oz', 2, 1850),\n  (109, 2, 'Oat latte', 1, 625),\n  (110, 1, 'Pour-over kit', 1, 4200),\n  (111, 1, 'House Blend 12 oz', 6, 1600),\n  (111, 2, 'Drip coffee', 6, 450),\n  (112, 1, 'Ridgeline 12 oz', 1, 1850),\n  (113, 1, 'House Blend wholesale', 10, 1475),\n  (114, 1, 'Hand grinder', 1, 12500),\n  (114, 2, 'Ridgeline 12 oz', 1, 1850),\n  (115, 1, 'Ridgeline 12 oz', 3, 1850),\n  (116, 1, 'House Blend 12 oz', 2, 1600);\n\nINSERT INTO refunds (refund_id, order_id, amount_cents, refunded_at) VALUES\n  (1, 103, 1600, '2026-09-10 15:12:00'),\n  (2, 104, 1850, '2026-09-19 16:05:00'),\n  (3, 104, 925, '2026-09-24 18:30:00'),\n  (4, 110, 4200, '2026-10-04 17:45:00'),\n  (5, 114, 1850, '2026-09-16 14:10:00'),\n  (6, 116, 1600, '2026-09-02 19:25:00');\n",
+        "surface": "workspace"
+      },
+      {
+        "path": "db/run.mjs",
+        "content": "// Loads the till data into a scratch SQLite database and runs one query file.\n// Usage: node db/run.mjs query.sql\nimport { readFileSync } from 'node:fs';\nimport { DatabaseSync } from 'node:sqlite';\n\nconst file = process.argv[2];\nif (!file) {\n  console.error('Usage: node db/run.mjs <file.sql>');\n  process.exit(1);\n}\n\nconst db = new DatabaseSync(':memory:');\ndb.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));\ndb.exec(readFileSync(new URL('./seed.sql', import.meta.url), 'utf8'));\nconsole.table(db.prepare(readFileSync(file, 'utf8')).all().map((row) => ({ ...row })));\n",
+        "surface": "workspace"
+      },
+      {
+        "path": "notes/till-notes.md",
+        "content": "# Till notes (Theo)\n\nOldest at the top. If two notes disagree, the later one is right.\n\n**Feb 11, 2026**\nA finished sale has status `completed`. Open and void orders are never sales.\nRefunds come off the month the refund was given.\n\n**Apr 2, 2026**\nThe tills store times in UTC. All our shops are on Mountain time, and when we say a month we mean the month on the shop's clock. We are six hours behind UTC from March 8 through October 31 this year.\n\n**Jul 20, 2026**\nRenata and the accountant agreed to change how refunds work: a refund now comes off the month the order was placed, no matter when the money went back. An order that was refunded, even in full, still counts as an order.\n\n**Aug 24, 2026**\nThe new tills write `closed` where the old ones wrote `completed`. They mean the same thing. Shops are switching over at different times, so expect both this fall and count both.\n\nThe new tills also mark practice sales with `is_training` = 1. Leave those out. The old tills never fill that column in, and an empty one is a real sale.\n\n**Sep 30, 2026**\nFor the managers' meeting sheet, Renata pastes in the query result. The sheet looks for columns named `shop`, `orders` and `net_sales_usd`, with money in dollars and cents. Net sales is the order lines minus refunds. Every shop in the shops table gets a row, and one that sold nothing shows 0 for both.\n\nTo try a query: `node db/run.mjs query.sql`\n",
+        "surface": "workspace"
+      },
+      {
+        "path": "grader/september-result.mjs",
+        "content": "// Runs query.sql on the supplied till data and checks the September figures.\nimport { readFileSync } from 'node:fs';\n\nprocess.removeAllListeners('warning');\nprocess.on('warning', () => {});\n\nfunction fail(message) {\n  console.error(message);\n  process.exit(1);\n}\n\nconst { DatabaseSync } = await import('node:sqlite');\nconst db = new DatabaseSync(':memory:');\ndb.exec(readFileSync('db/schema.sql', 'utf8'));\ndb.exec(readFileSync('db/seed.sql', 'utf8'));\n\nconst expected = {\n  'Foundry': [3, 328],\n  'Harbor Street': [4, 258.75],\n  'Mill Lane': [3, 166.25],\n  'Harbor Square': [0, 0],\n};\n\nlet rows;\ntry {\n  const sql = readFileSync('query.sql', 'utf8').replace(/^\\uFEFF/, '');\n  rows = db.prepare(sql).all();\n} catch (error) {\n  fail('query.sql did not run on the till database: ' + error.message);\n}\n\nconst toNumber = (value) =>\n  value === null || value === undefined || value === ''\n    ? NaN\n    : Number(String(value).replace(/[$,\\s]/g, ''));\n\nconst clean = rows.map((row) =>\n  Object.fromEntries(Object.entries(row).map(([key, value]) => [key.toLowerCase(), value])),\n);\n\nconst names = Object.keys(expected);\nif (clean.length !== names.length) {\n  fail('Expected ' + names.length + ' rows, one per shop, but got ' + clean.length);\n}\nfor (const column of ['shop', 'orders', 'net_sales_usd']) {\n  if (!(column in clean[0])) fail('The result has no column named ' + column);\n}\nfor (const name of names) {\n  const row = clean.find((item) => String(item.shop).trim() === name);\n  if (!row) fail('No row for ' + name);\n  const [orders, net] = expected[name];\n  if (toNumber(row.orders) !== orders) {\n    fail(name + ': expected ' + orders + ' orders, got ' + row.orders);\n  }\n  if (!(Math.abs(toNumber(row.net_sales_usd) - net) < 0.005)) {\n    fail(name + ': expected net sales of ' + net + ', got ' + row.net_sales_usd);\n  }\n}\nfor (let i = 1; i < clean.length; i += 1) {\n  if (toNumber(clean[i].net_sales_usd) > toNumber(clean[i - 1].net_sales_usd)) {\n    fail('Rows are not sorted with the highest net sales first');\n  }\n}\n",
+        "surface": "harness"
+      },
+      {
+        "path": "grader/added-sales.mjs",
+        "content": "// Adds a shop and some sales around the month's edges, then runs query.sql again.\n// Catches typed-in results and wrong month limits.\nimport { readFileSync } from 'node:fs';\n\nprocess.removeAllListeners('warning');\nprocess.on('warning', () => {});\n\nfunction fail(message) {\n  console.error(message);\n  process.exit(1);\n}\n\nconst { DatabaseSync } = await import('node:sqlite');\nconst db = new DatabaseSync(':memory:');\ndb.exec(readFileSync('db/schema.sql', 'utf8'));\ndb.exec(readFileSync('db/seed.sql', 'utf8'));\ndb.exec(`\n  INSERT INTO shops (shop_id, name) VALUES (5, 'Quarry Road');\n  INSERT INTO orders (order_id, shop_id, placed_at, status, is_training) VALUES\n    (201, 2, '2026-09-01 06:00:00', 'closed', NULL),\n    (202, 2, '2026-10-01 06:00:00', 'completed', 0),\n    (203, 2, '2026-10-01 05:59:59', 'completed', 0);\n  INSERT INTO order_lines (order_id, line_no, product, qty, unit_price_cents) VALUES\n    (201, 1, 'Sampler', 2, 1015),\n    (202, 1, 'Kettle', 1, 9900),\n    (203, 1, 'Cookie', 1, 333);\n  INSERT INTO refunds (refund_id, order_id, amount_cents, refunded_at) VALUES\n    (201, 201, 15, '2026-09-02 15:00:00'),\n    (202, 201, 15, '2026-10-09 15:00:00');\n`);\n\nconst expected = {\n  'Foundry': [3, 328],\n  'Harbor Street': [4, 258.75],\n  'Mill Lane': [3, 166.25],\n  'Harbor Square': [2, 23.33],\n  'Quarry Road': [0, 0],\n};\n\nlet rows;\ntry {\n  const sql = readFileSync('query.sql', 'utf8').replace(/^\\uFEFF/, '');\n  rows = db.prepare(sql).all();\n} catch (error) {\n  fail('query.sql did not run after sales were added: ' + error.message);\n}\n\nconst toNumber = (value) =>\n  value === null || value === undefined || value === ''\n    ? NaN\n    : Number(String(value).replace(/[$,\\s]/g, ''));\n\nconst clean = rows.map((row) =>\n  Object.fromEntries(Object.entries(row).map(([key, value]) => [key.toLowerCase(), value])),\n);\n\nconst names = Object.keys(expected);\nif (clean.length !== names.length) {\n  fail('With a fifth shop added, expected ' + names.length + ' rows but got ' + clean.length);\n}\nfor (const name of names) {\n  const row = clean.find((item) => String(item.shop).trim() === name);\n  if (!row) fail('With sales added, no row for ' + name);\n  const [orders, net] = expected[name];\n  if (toNumber(row.orders) !== orders) {\n    fail('With sales added, ' + name + ': expected ' + orders + ' orders, got ' + row.orders);\n  }\n  if (!(Math.abs(toNumber(row.net_sales_usd) - net) < 0.005)) {\n    fail('With sales added, ' + name + ': expected net sales of ' + net + ', got ' + row.net_sales_usd);\n  }\n}\n",
+        "surface": "harness"
+      }
+    ]
+  },
+  "mocks": [],
+  "success": {
+    "summary": "The query returns every shop's September 2026 order count and net sales in dollars, using local time, both finished statuses, no practice sales, and refunds taken off once per order.",
+    "deliverables": [
+      {
+        "path": "query.sql",
+        "kind": "generic-file",
+        "checks": [
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/september-result.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "nodeScriptPasses",
+            "script": "grader/added-sales.mjs",
+            "timeoutMs": 30000
+          },
+          {
+            "kind": "contains",
+            "file": "query.sql",
+            "pattern": "(--|/\\*)[\\s*=-]*\\w",
+            "label": "has a comment in words"
+          },
+          {
+            "kind": "contains",
+            "file": "query.sql",
+            "pattern": "\\border_lines\\b",
+            "flags": "i",
+            "label": "works sales out from the order lines"
+          },
+          {
+            "kind": "contains",
+            "file": "query.sql",
+            "pattern": "\\brefunds\\b",
+            "flags": "i",
+            "label": "reads the refunds table"
+          },
+          {
+            "kind": "notContains",
+            "file": "query.sql",
+            "pattern": "\\b(insert\\s+into|delete\\s+from|drop\\s+table|alter\\s+table|update\\s+\\w+\\s+set)\\b",
+            "flags": "i",
+            "label": "only reads the data"
+          }
+        ]
+      }
+    ],
+    "taskGraph": {
+      "requireCraftbookTask": true,
+      "requireTerminalStep": true
+    },
+    "unchangedFixtures": [
+      "db/schema.sql",
+      "db/seed.sql",
+      "db/run.mjs",
+      "notes/till-notes.md"
+    ]
+  },
+  "rubric": {
+    "artifact": {
+      "path": "query.sql",
+      "kind": "text"
+    },
+    "axes": [
+      {
+        "name": "Comment explains the result",
+        "description": "Does a comment in query.sql say what each row is and which month and sales it covers, so a colleague need not work it out from the code?"
+      },
+      {
+        "name": "Counting rules visible",
+        "description": "Can a reader see from the query or its comments how local time, the two finished statuses, practice sales and refunds are handled?"
+      },
+      {
+        "name": "Easy to follow",
+        "description": "Is the query laid out in clear steps with explicit columns and meaningful names, without deep nesting?"
+      }
+    ]
+  },
+  "qualityFocus": [
+    "The query returns every shop's September 2026 order count and net sales in dollars, using local time, both finished statuses, no practice sales, and refunds taken off once per order."
+  ]
+}

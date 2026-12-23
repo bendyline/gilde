@@ -1,0 +1,445 @@
+{
+  "id": "weekly-menu-plan",
+  "name": "Plan the Week's Dinners",
+  "description": "Turn the pantry's real state into a planned week of dinners and one grocery list: check what is stocked, low, and out, plan seven dinners that use what is on hand and fit the household's tastes and schedule, write the menu onto the week, and produce a grocery list that covers the gaps. Locks the household constraints and the pantry picture FIRST, then plans the menu, then writes the list — so the weekly food question is answered once, on purpose, instead of nightly at 5pm. Use for weekly meal planning, menu planning, grocery list making, and 'what are we eating this week'.",
+  "entryStepId": "scope",
+  "triggers": [
+    "plan the week's dinners",
+    "weekly meal plan",
+    "what are we eating this week",
+    "make a grocery list",
+    "menu for the week"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "properties": {
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "Seven dinners saved to the household's week that use what is on hand and fit its tastes and schedule, plus one short grocery list, grouped for the store, that covers exactly what those dinners and the low or out staples need.",
+    "inputs": [
+      {
+        "path": "pantry.json",
+        "required": false
+      }
+    ],
+    "deliverables": [
+      {
+        "id": "grocery-list",
+        "path": "{{workPath}}/report.md",
+        "artifact": true,
+        "kind": "markdown-report",
+        "description": "The week's dinners, then one shopping checklist grouped for the store, built from a `grocery_list` result taken after the last menu change"
+      },
+      {
+        "id": "week-menu",
+        "path": "menu.json",
+        "kind": "data-file",
+        "description": "The week's seven dinners, each saved with `set_menu`: `meal` is the dish name alone; `ingredientNames` is an array with one grocery item per entry, stocked items included, and empty for a night out or untracked leftovers"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "list-written",
+        "kind": "acceptance",
+        "text": "The report has at least one Markdown heading and a shopping checklist with items on \"- [ ]\" checkbox lines",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/report.md",
+            "bytes": 60,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/report.md",
+            "pattern": "(?:^|\\n)#{1,6}\\s+\\S",
+            "flags": "i",
+            "label": "at least one markdown heading",
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/report.md",
+            "pattern": "(?:^|\\n)\\s*(?:[-*+]|\\d+[.)])\\s*\\[[ x]?\\]\\s*\\S",
+            "flags": "i",
+            "label": "checkbox shopping items",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "menu-saved",
+        "kind": "acceptance",
+        "text": "The week's menu is saved in menu.json as valid JSON",
+        "checks": [
+          {
+            "kind": "sniff",
+            "file": "menu.json",
+            "sniff": "json-valid"
+          }
+        ]
+      },
+      {
+        "id": "seven-dinners",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "All seven nights are planned, and the dinners shown above the checklist match menu.json by day and dish",
+        "judge": {
+          "rubric": "Does menu.json cover all seven nights, and does the report show those same dinners on the same days above the checklist?"
+        }
+      },
+      {
+        "id": "household-choices",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Dinners the household already confirmed stay as they are. A missing constraint that would change the plan is asked about, not guessed",
+        "judge": {
+          "rubric": "Are all previously confirmed dinners unchanged, and was any missing constraint that affects the plan raised with the household rather than guessed?"
+        }
+      },
+      {
+        "id": "pantry-untouched",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Pantry records are not changed unless the household reports an actual stock change",
+        "judge": {
+          "rubric": "Are the pantry records unchanged except for stock changes the household reported?"
+        }
+      },
+      {
+        "id": "covers-gaps",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The checklist matches the latest `grocery_list` result: every missing ingredient and every low or out staple is on it; stocked items and ingredients used only by a replaced meal are not",
+        "judge": {
+          "rubric": "Does the checklist hold every ingredient the final menu lacks and every low or out staple, with no stocked items and nothing left over from a replaced meal?"
+        }
+      },
+      {
+        "id": "no-repeats",
+        "kind": "quality",
+        "text": "Each needed item appears on only one checkbox line",
+        "checks": [
+          {
+            "kind": "notContains",
+            "file": "{{workPath}}/report.md",
+            "pattern": "\\[[ x]?\\][ \\t]*(\\S[^\\n]*?)[ \\t\\r]*\\n(?:[\\s\\S]*\\n)?[ \\t]*(?:[-*+]|\\d+[.)])[ \\t]*\\[[ x]?\\][ \\t]*\\1[ \\t\\r]*(?:\\n|$)",
+            "flags": "i",
+            "label": "the same item on two checkbox lines",
+            "artifact": true
+          }
+        ]
+      },
+      {
+        "id": "shoppable",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The list is short and grouped by store section, with one ingredient name per checkbox line and no separate item count",
+        "judge": {
+          "rubric": "Is the checklist short, grouped the way a store is laid out, with one ingredient name per line and no separate item count?"
+        }
+      },
+      {
+        "id": "fits-household",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "The dinners use what the pantry already has and fit the household's dietary needs, tastes and schedule for each night",
+        "judge": {
+          "rubric": "Do the dinners make real use of stocked food and respect every stated dietary need, taste and schedule limit?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Scope the week",
+      "description": "pantry picture, household constraints, week shape",
+      "prompt": "Check the existing week and pantry using the kitchen tools or menu.json and pantry.json. Keep dinners the household has confirmed. Ask only for a missing constraint that changes the plan. Record the relevant stock, swaps and household constraints in {{workPath}}/scope.md.\n\nThe deliverable `{{workPath}}/scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "planner",
+      "advanceWhen": {
+        "file": "{{workPath}}/scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/scope.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "plan",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "plan",
+      "name": "Plan the menu",
+      "description": "seven dinners against the pantry and the constraints",
+      "prompt": "Save each dinner with set_menu. Use the dish name alone for meal. Set ingredientNames to an array with one grocery item per entry, including stocked items. For a night out or leftovers with no ingredients to track, pass an empty array. Keep the household’s agreed choices. Read back menu.json before writing {{workPath}}/menu.md and correct any mismatched day, dish or ingredient.\n\nThe deliverable `{{workPath}}/menu.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "chef",
+      "advanceWhen": {
+        "file": "{{workPath}}/menu.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/menu.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/menu.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "scripts": [
+          {
+            "name": "check-weekly-menu",
+            "scope": "project"
+          }
+        ],
+        "onReject": "plan",
+        "maxAttempts": 3
+      },
+      "next": "list",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "list",
+      "name": "Write the grocery list",
+      "description": "one gap-covering list, grouped for the store",
+      "prompt": "Call grocery_list after the final menu changes. Build one short shopping checklist grouped for the store. Put one ingredient name on each checkbox line, with each needed item appearing once. Include low or out staples. Leave stocked items and ingredients used only by a replaced meal off the list. Put the week’s dinners above the checklist and omit a separate item count. Write {{workPath}}/report.md and save the summary in task notes. Use only the latest grocery_list result for shopping entries. A swapped meal can leave its old ingredients in the planning notes. Keep pantry records as they are unless the household reports an actual stock change.\n\nThe deliverable `{{workPath}}/report.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "copywriter",
+      "advanceWhen": {
+        "file": "{{workPath}}/report.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/report.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/report.md",
+            "pattern": "(?:^|\\n)#{1,3}\\s+\\S",
+            "flags": "i",
+            "label": "at least one markdown heading",
+            "artifact": true
+          }
+        ],
+        "scripts": [
+          {
+            "name": "check-shopping-list",
+            "scope": "project",
+            "inputs": {
+              "file": "{{workPath}}/report.md"
+            }
+          }
+        ],
+        "onReject": "list",
+        "maxAttempts": 4
+      },
+      "next": "evaluate",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "Compare the shopping checkboxes with a fresh grocery_list result and the dinners in menu.json. Earlier planning notes can include ingredients for a dinner that was replaced. Check the agreed constraints and readability. If the list needs correction, name the specific lines to fix.\n\nThe deliverable lives in the project's artifacts drawer — open `{{workPath}}/report.md` with `read_artifact`, not `read_file`.\n\nThen write your verdict to the artifact `{{task.dir}}/verdict.md` with `write_artifact`: one line per acceptance criterion, each marked **PASS** or **FAIL**, and for every FAIL the specific gap to fix. Then call `advance_task_step({ ref, stepId: \"evaluate\" })` with no target.\n\nThe runtime routes on what you wrote: every criterion PASS → finish; any FAIL → back to `list`, where the builder fixes exactly the gaps you named. Mark PASS only for a criterion you actually checked. The build phase's completion gate already blocked a grossly incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "consumes": [
+        {
+          "file": "{{workPath}}/report.md",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{task.dir}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bPASS\\b",
+            "label": "verdict lists passing criteria",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{task.dir}}/verdict.md",
+            "pattern": "\\bFAIL\\b",
+            "label": "no criterion marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "list",
+        "maxAttempts": 3
+      },
+      "next": "finish",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact"
+      }
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "terminal": true,
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      }
+    }
+  ],
+  "version": "1.1.1",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}

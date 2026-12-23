@@ -1,0 +1,395 @@
+{
+  "id": "standup-summary",
+  "name": "Standup / Team Update Summary",
+  "description": "Condense a pile of raw team updates (standup messages, async check-ins, channel dumps) into one clean summary grouped by person or workstream, surfacing blockers and decisions. Scopes the grouping axis and summary shape FIRST (by-person vs by-project, what counts as a blocker, the yesterday/today/blockers frame), then a copywriter compresses every raw update into that frame without dropping anyone. The scope-first step prevents a 4B model from rambling and guarantees blockers get their own callout section instead of being buried. Use for daily standup summaries, async update rollups, team check-in digests, and turning Slack threads into a readable recap.\n\nIt works on the team updates you choose when you launch it: a folder in this project, or files you pick from your computer.",
+  "entryStepId": "scope",
+  "triggers": [
+    "summarize standup",
+    "team update summary",
+    "async check-in rollup",
+    "standup recap",
+    "summarize these updates"
+  ],
+  "paramSchema": {
+    "type": "object",
+    "required": [
+      "source"
+    ],
+    "properties": {
+      "source": {
+        "type": "string",
+        "title": "Team updates",
+        "description": "The raw updates to summarize, one file per person or channel. A folder in this project, or files you pick from your computer.",
+        "input": {
+          "kind": "folder",
+          "accept": [
+            ".md",
+            ".markdown",
+            ".txt",
+            ".html",
+            ".htm",
+            ".docx",
+            ".pdf"
+          ]
+        }
+      },
+      "workPath": {
+        "type": "string",
+        "title": "Working folder",
+        "description": "Per-task working folder in the artifacts drawer. Defaults to this task's own folder so runs never collide; override with a stable name when you deliberately want runs to share files.",
+        "default": "{{task.dir}}"
+      }
+    }
+  },
+  "contract": {
+    "goal": "One short summary of the team's raw updates, grouped by person or workstream, with every blocker lifted to the top. Every contributor appears, and nothing is stated that the updates do not say.",
+    "inputs": [
+      {
+        "path": "{{source}}",
+        "required": true
+      }
+    ],
+    "deliverables": [
+      {
+        "id": "summary",
+        "path": "summary.md",
+        "kind": "markdown-doc",
+        "description": "The team update summary: a \"Blockers & asks\" section first, then one block per person or workstream in a single repeated frame (Yesterday / Today / Blockers, or Done / Doing / Blocked), then Decisions if the updates contain any"
+      }
+    ],
+    "grounding": {
+      "citationStyle": "any"
+    },
+    "criteria": [
+      {
+        "id": "summary-written",
+        "kind": "acceptance",
+        "text": "summary.md is a real summary organized under Markdown headings (# to ###)",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "summary.md",
+            "bytes": 250
+          },
+          {
+            "kind": "contains",
+            "file": "summary.md",
+            "pattern": "(?:^|\\n)#{1,3}\\s+\\S",
+            "flags": "i",
+            "label": "section headings"
+          }
+        ]
+      },
+      {
+        "id": "blockers-shown",
+        "kind": "acceptance",
+        "text": "It opens with a \"Blockers & asks\" section, which says \"none\" when the updates hold no blockers",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "summary.md",
+            "pattern": "\\bblock(?:er|ed|ing|s\\b)|\\basks?\\b|\\bstuck\\b|\\bwaiting\\b|\\bimpediment",
+            "flags": "i",
+            "label": "blockers or asks"
+          }
+        ]
+      },
+      {
+        "id": "everyone-included",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Every contributor in the updates appears, even when grouped by workstream; anyone with nothing to report is marked \"(no update)\"",
+        "judge": {
+          "rubric": "Does every contributor found in the raw updates appear in the summary, with empty updates marked \"(no update)\" rather than dropped or filled in?"
+        }
+      },
+      {
+        "id": "nothing-guessed",
+        "kind": "acceptance",
+        "enforce": "advisory",
+        "text": "Nothing is invented: an ambiguous item stays close to its original wording instead of being interpreted",
+        "judge": {
+          "rubric": "Is every item traceable to a raw update, with ambiguous items kept close to their original wording rather than guessed at?"
+        }
+      },
+      {
+        "id": "grounded",
+        "kind": "quality",
+        "text": "Every number, date and quote matches the raw updates",
+        "checks": [
+          {
+            "kind": "claimsGrounded",
+            "file": "summary.md",
+            "sources": [
+              "{{source}}"
+            ],
+            "maxUncited": 5
+          }
+        ],
+        "enforce": "advisory"
+      },
+      {
+        "id": "blockers-complete",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Every explicit ask, dependency on someone, or item called blocked, stuck or waiting is in that top section, tagged with who is blocked and who they need",
+        "judge": {
+          "rubric": "Does the top section hold every blocker and ask from the raw updates, each naming who is blocked and, where the update says, who they need?"
+        }
+      },
+      {
+        "id": "tight-frame",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "Every block uses the same frame with one tight line per item and no paragraphs, cutting filler but keeping what shipped, what is next and hard numbers",
+        "judge": {
+          "rubric": "Does every block use the same frame, with one short line per item that keeps what shipped, what is next and any hard numbers?"
+        }
+      },
+      {
+        "id": "decisions",
+        "kind": "quality",
+        "enforce": "advisory",
+        "text": "A Decisions section lists the decisions made in the updates, and is left out when there are none",
+        "judge": {
+          "rubric": "Does a Decisions section appear only if the raw updates contain decisions, and does it list all of them?"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "id": "scope",
+      "name": "Scope the summary",
+      "description": "lock the grouping axis, frame, and blocker definition",
+      "prompt": "Decide the summary's shape before compressing anything. First read every file of the `source` input, the raw team updates; its complete list is `{{task.dir}}/inputs/source.json`. (1) Pick the grouping axis — by person or by workstream/project — based on the raw input. (2) Lock the per-item frame (default: Yesterday / Today / Blockers, or Done / Doing / Blocked). (3) Define what counts as a blocker (an explicit ask, a dependency on someone, the words blocked/stuck/waiting) so blockers can be lifted into a dedicated top section. (4) Decide a Decisions callout if the updates contain any. Write an acceptance-criteria checklist ('every contributor/workstream from the input appears', 'each item uses the locked frame', 'all blockers are also collected into one top Blockers section', 'no raw update is dropped', 'one line per update item') plus the grouping + frame to {{workPath}}/scope.md via write_task_note AND the produces path. No summarizing yet.\n\nThe deliverable `{{workPath}}/scope.md` lands in the project's artifacts drawer — write it with `write_artifact` and read it back with `read_artifact`; the shipped workspace stays untouched.",
+      "suggestedRole": "planner",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "consumes": [
+        {
+          "file": "{{task.dir}}/inputs/source.json",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/scope.md",
+        "minBytes": 1,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "{{workPath}}/scope.md",
+            "bytes": 120,
+            "artifact": true
+          },
+          {
+            "kind": "sniff",
+            "file": "{{workPath}}/scope.md",
+            "sniff": "nonempty",
+            "artifact": true
+          }
+        ],
+        "onReject": "scope",
+        "maxAttempts": 3
+      },
+      "next": "summarize"
+    },
+    {
+      "id": "summarize",
+      "name": "Summarize",
+      "description": "compress every update into the locked frame",
+      "prompt": "First open `{{workPath}}/scope.md` with `read_artifact`: it is the earlier work this step builds on. Write summary.md from the raw updates in the `source` input using the locked grouping and frame. (1) Open with a 'Blockers & asks' section that lifts EVERY blocker (per the locked definition) to the top, each tagged with who is blocked and who they need. (2) Then one block per person/workstream in the locked frame, one tight line per item — strip filler, keep the signal (what shipped, what's next, hard numbers). (3) Add a Decisions section only if the input contains decisions. Include every contributor from the input even if their update was thin (write '(no update)'). Invent nothing; if an item is ambiguous, keep it verbatim-ish rather than guessing. On a loop-back, fix only the flagged blocks. Write the path and a count (contributors covered, blockers surfaced) to notes via write_task_note.",
+      "suggestedRole": "copywriter",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web"
+        ],
+        "outputMedium": "workspace",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "consumes": [
+        {
+          "file": "{{workPath}}/scope.md",
+          "artifact": true
+        }
+      ],
+      "advanceWhen": {
+        "file": "summary.md",
+        "minBytes": 1,
+        "sniff": "nonempty"
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "minBytes",
+            "file": "summary.md",
+            "bytes": 500
+          }
+        ],
+        "scripts": [
+          {
+            "name": "checkContains",
+            "scope": "standard",
+            "inputs": {
+              "file": "summary.md",
+              "pattern": "(?:^|\\n)#{1,3}\\s+\\S",
+              "flags": "i"
+            }
+          }
+        ],
+        "onReject": "summarize",
+        "maxAttempts": 4
+      },
+      "next": "evaluate"
+    },
+    {
+      "id": "evaluate",
+      "name": "Evaluate",
+      "description": "Grade the deliverable against every acceptance criterion. All pass → finish; any fail → loop back and fix the gap.",
+      "prompt": "QA summary.md against the locked criteria. (1) Cross-check the contributor/workstream list against the raw input — every one present? FAIL on any drop. (2) Confirm a top Blockers section exists and that every blocker matching the locked definition appears there, attributed. (3) Confirm each item uses the locked frame and is one tight line (no paragraphs). (4) Spot-check 3 items against the raw input for accuracy and no fabrication. (5) Confirm Decisions appears iff the input had decisions. Write PASS/FAIL per criterion with the specific gaps.\n\nThen record your verdict — this is the whole point of the loop:\n\n1. If any criterion fails, first write the specific gaps to the task notes with `write_task_note`: which file, which part, and what is missing. The \"Summarize\" step reads them when it fixes the work.\n2. When you have graded every criterion, write `{{workPath}}/verdict.md` with `write_artifact`. One line per criterion and no preamble: the criterion, its one-line reason, then PASS or FAIL as the last word on the line. Writing verdict.md completes this step.\n\nThe runtime routes on the verdict: every line PASS moves the task to \"Finish\"; any FAIL sends it back to \"Summarize\" to fix those gaps, and a review that keeps failing pauses the task for the user. Mark a criterion PASS only when it is met. The build phase's completion gate already blocked a grossly-incomplete deliverable; your job is the judgment an automated check cannot make (does it actually work, read well, look right).",
+      "suggestedRole": "reviewer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "artifact",
+        "additionalOutputMedia": [
+          "task-note"
+        ]
+      },
+      "consumes": [
+        {
+          "file": "summary.md"
+        }
+      ],
+      "advanceWhen": {
+        "file": "{{workPath}}/verdict.md",
+        "minBytes": 40,
+        "sniff": "nonempty",
+        "artifact": true
+      },
+      "gate": {
+        "at": "completion",
+        "checks": [
+          {
+            "kind": "contains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bPASS\\b(?!\\s*/)",
+            "label": "the verdict marks its criteria PASS",
+            "artifact": true
+          },
+          {
+            "kind": "notContains",
+            "file": "{{workPath}}/verdict.md",
+            "pattern": "(?<!/\\s*)\\bFAIL\\b(?!\\s*/)",
+            "label": "no criterion is marked FAIL",
+            "artifact": true
+          }
+        ],
+        "onReject": "summarize",
+        "maxAttempts": 3
+      },
+      "next": "finish"
+    },
+    {
+      "id": "finish",
+      "name": "Finish",
+      "description": "All acceptance criteria met. Stamp a short summary and report DONE.",
+      "prompt": "Every acceptance criterion passed. Write a one-paragraph DONE summary to task notes via `write_task_note`: what was built, the deliverable path(s), and a one-line confirmation that each criterion is met. Then report DONE.",
+      "suggestedRole": "developer",
+      "toolPolicy": {
+        "disallowBuiltinToolsets": [
+          "ai-apps",
+          "archives",
+          "artifacts",
+          "audio",
+          "browser-automation",
+          "code-execution",
+          "craftbooks",
+          "data-tables",
+          "entity-intel",
+          "git",
+          "image-intel",
+          "images",
+          "role-delegation",
+          "role-delegation-escalation",
+          "security-intel",
+          "team-management",
+          "videos",
+          "web",
+          "workspace-fs-write"
+        ],
+        "outputMedium": "task-note"
+      },
+      "terminal": true
+    }
+  ],
+  "version": "1.1.3",
+  "releasedAt": "2026-12-22T00:00:00Z",
+  "minGezelVersion": "1.26295"
+}
